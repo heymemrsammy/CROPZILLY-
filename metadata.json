@@ -1,0 +1,6 @@
+{
+  "name": "Stamp Size Photo Background Change",
+  "description": "Free online stamp size and passport photo background changer with instant browser background removal and print sheets.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}
