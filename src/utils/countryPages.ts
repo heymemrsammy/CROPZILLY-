@@ -99,7 +99,7 @@ export const US_VISA_PAGE_CONFIG: CountryPageConfig = {
   id: 'us-visa',
   path: '/us-photo',
   navLabel: 'US Photo',
-  pageTitle: 'US Visa, DV Lottery & Passport Photo Tool (2×2 in) — StampSizePhoto',
+  pageTitle: 'US Visa, DV Lottery & Passport Photo Tool (2×2 in) — Cropzilly',
   metaDescription:
     'Crop, frame with 50–69% head guides, check JPG pixels and KB limits, and print 2×2 inch US visa, DS-160, DV lottery, passport, and ID photos.',
   h1: 'US Visa, Passport & ID Photo Maker',
@@ -254,7 +254,7 @@ export const UK_VISA_PAGE_CONFIG: CountryPageConfig = {
   id: 'uk-visa',
   path: '/uk-photo',
   navLabel: 'UK Photo',
-  pageTitle: 'UK Passport, Visa, Railcard & ID Photo Tool — StampSizePhoto',
+  pageTitle: 'UK Passport, Visa, Railcard & ID Photo Tool — Cropzilly',
   metaDescription:
     'Check UK passport, visa, Railcard, provisional licence, and university ID sizes, 50 KB–10 MB rules, 35×45 mm prints, and head framing in British English.',
   h1: 'UK Passport, Visa, Railcard & ID Photo Studio',
@@ -490,7 +490,7 @@ export const SAUDI_IQAMA_PAGE_CONFIG: CountryPageConfig = {
   id: 'saudi-iqama',
   path: '/saudi-iqama-photo',
   navLabel: 'Saudi Iqama Photo',
-  pageTitle: 'Saudi Iqama & Resident ID Photo Tool (40×60 mm, White Backdrop) — StampSizePhoto',
+  pageTitle: 'Saudi Iqama & Resident ID Photo Tool (40×60 mm, White Backdrop) — Cropzilly',
   metaDescription:
     'Crop and size photos to 40×60 mm (472×709 px @ 300 DPI) on a white background for Saudi Iqama and ID cards, check JPG/PDF print sheets, and keep hijab borders intact.',
   h1: 'Saudi Iqama / ID Photo Tool (40×60 mm, White Background)',
@@ -550,7 +550,7 @@ export const SAUDI_PHOTO_PAGE_CONFIG: CountryPageConfig = {
   id: 'saudi-photo',
   path: '/saudi-photo',
   navLabel: 'Saudi Photo',
-  pageTitle: 'Saudi Visa, Nusuk Hajj/Umrah, Iqama & Study Photo Hub — StampSizePhoto',
+  pageTitle: 'Saudi Visa, Nusuk Hajj/Umrah, Iqama & Study Photo Hub — Cropzilly',
   metaDescription:
     'Prepare Saudi eVisa (200×200 px), Nusuk Hajj/Umrah (480×640 px), Iqama (40×60 mm), Embassy (2×2 in or 4×6 cm), Study in Saudi, and CV photos with on-device pilgrim tools.',
   h1: 'Saudi Photo Studio & Document Hub',
@@ -703,7 +703,7 @@ export const PAKISTAN_PHOTO_PAGE_CONFIG: CountryPageConfig = {
   id: 'pakistan-photo',
   path: '/pakistan-photo',
   navLabel: 'Pakistan Photo',
-  pageTitle: 'Pakistan Job, Exam, Passport & ID Photo Studio — StampSizePhoto',
+  pageTitle: 'Pakistan Job, Exam, Passport & ID Photo Studio — Cropzilly',
   metaDescription:
     'Prepare FPSC, PPSC, NTS, HEC portal, DGIP online passport, passport print (35×45 mm), university, and CV photos with on-device KB slider and signature cleaner.',
   h1: 'Pakistan Job, Exam, Passport & ID Photo Studio',
@@ -859,7 +859,7 @@ export const INDIA_PHOTO_PAGE_CONFIG: CountryPageConfig = {
   id: 'india-photo',
   path: '/india-photo',
   navLabel: 'India Photo',
-  pageTitle: 'India Exam & Passport Seva Photo Maker — StampSizePhoto',
+  pageTitle: 'India Exam & Passport Seva Photo Maker — Cropzilly',
   metaDescription:
     'Prepare IBPS (200×230 px, 20–50 KB & 140×60 signature), SSC signature (10–20 KB), UPSC (20–200 KB & 20–100 KB signature), NEET/JEE (10–200 KB), and Passport Seva (630×810 px, 10–250 KB) photos locally.',
   h1: 'India Exam & Passport Seva Photo Studio',

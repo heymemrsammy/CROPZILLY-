@@ -22,7 +22,9 @@ import {
   type PenToolStyle
 } from '../utils/penLayer';
 
-export type ManualToolTab = 'erase' | 'restore' | 'pen';
+import type { ManualToolTab } from '../utils/manualToolFlow';
+
+export type { ManualToolTab };
 
 interface ManualToolPanelProps {
   activeTool: ManualToolTab;
@@ -44,9 +46,9 @@ interface ManualToolPanelProps {
   onRedo: () => void;
   onReset: () => void;
   showVisaWarning: boolean;
-  onDone: () => void;
-  onCancel: () => void;
-  variant: 'mobile-sheet' | 'desktop-panel';
+  onChoose: () => void;
+  onDismissX: () => void;
+  variant: 'mobile-sheet' | 'desktop-panel' | 'mobile-inline';
 }
 
 const PEN_STYLES: { id: PenToolStyle; label: string; icon: React.ReactNode }[] = [
@@ -75,25 +77,35 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
   onRedo,
   onReset,
   showVisaWarning,
-  onDone,
-  onCancel,
+  onChoose,
+  onDismissX,
   variant
 }) => {
   const isMobile = variant === 'mobile-sheet';
+  const isInline = variant === 'mobile-inline';
   const softnessPct = Math.max(0, Math.min(100, 100 - hairBrushSettings.hardnessPct));
   const brushOpacityPct = Math.max(10, Math.min(100, hairBrushSettings.opacityPct ?? 100));
 
   return (
     <div
-      data-testid={isMobile ? 'mobile-manual-tool-panel' : 'desktop-manual-tool-panel'}
+      data-testid={
+        isInline
+          ? 'mobile-inline-tool-panel'
+          : isMobile
+          ? 'mobile-manual-tool-panel'
+          : 'desktop-manual-tool-panel'
+      }
       className={`flex flex-col bg-white dark:bg-slate-900 ${
-        isMobile
-          ? 'w-full max-h-[318px] border-t border-slate-200 dark:border-slate-700 shadow-[0_-8px_28px_rgba(15,23,42,0.16)] rounded-t-2xl animate-studio-sheet'
+        isInline
+          ? 'w-full min-h-full'
+          : isMobile
+          ? 'w-full max-h-[326px] border-t border-slate-200 dark:border-slate-700 shadow-[0_-8px_28px_rgba(15,23,42,0.16)] rounded-t-2xl animate-studio-sheet'
           : 'h-full min-h-0'
       }`}
     >
       {/* Top mode switcher + compact common bar (Zoom / Undo / Redo / Reset) */}
-      <div className="shrink-0 px-2.5 pt-2 pb-1.5 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
+      <div className={`shrink-0 border-b border-slate-200 dark:border-slate-800 space-y-1.5 ${isInline ? 'px-3 py-2' : 'px-2.5 pt-2 pb-1.5'}`}>
+        {!isInline && (
         <div className="flex items-center justify-between gap-1.5">
           <div className="grid grid-cols-3 gap-1 flex-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg">
             <button
@@ -138,7 +150,19 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
               <span>Pen</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            data-testid="tool-panel-close-x"
+            onClick={onDismissX}
+            aria-label="Close settings and leave tool"
+            title="Close without changing settings"
+            className="shrink-0 h-9 w-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-colors active:scale-95"
+          >
+            <X className="w-4 h-4 stroke-[2.25]" />
+          </button>
         </div>
+        )}
 
         <div className="flex items-center justify-between gap-1.5">
           {/* Zoom while editing */}
@@ -208,12 +232,12 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
         </div>
       </div>
 
-      {/* Scrollable tool controls body */}
-      <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-2.5 py-2 space-y-2">
+      {/* Tool controls body */}
+      <div className={isInline ? 'px-3 py-2.5 space-y-2.5' : 'flex-1 min-h-0 overflow-y-auto studio-scroll px-2.5 py-1.5 space-y-1.5'}>
         {showVisaWarning && (
           <div
             data-testid="tool-visa-warning"
-            className="flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-2 py-1 text-[10.5px] leading-tight text-amber-900 dark:text-amber-200"
+            className="flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-2 py-1 text-[10px] leading-tight text-amber-900 dark:text-amber-200"
           >
             <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>Visa/passport warning: drawn or edited photos may be rejected.</span>
@@ -221,7 +245,7 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
         )}
 
         {activeTool === 'pen' ? (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {/* Pen style selector + straight line toggle */}
             <div className="flex items-center gap-1.5">
               <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5 flex-1 min-w-0">
@@ -240,7 +264,7 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
                       }`}
                     >
                       {st.icon}
-                      <span>{st.id === 'highlighter' && !isMobile ? 'Highlighter' : st.label}</span>
+                      <span>{st.id === 'highlighter' && !isMobile && !isInline ? 'Highlighter' : st.label}</span>
                     </button>
                   );
                 })}
@@ -273,7 +297,7 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
                       type="button"
                       aria-label={`Pen colour ${sw.label}`}
                       onClick={() => onPenSettingsChange({ ...penSettings, color: sw.hex })}
-                      className={`w-6 h-6 rounded-full border transition-transform active:scale-90 ${
+                      className={`w-5.5 h-5.5 rounded-full border transition-transform active:scale-90 ${
                         selected
                           ? 'ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-slate-900 scale-105 border-slate-400'
                           : 'border-slate-300 dark:border-slate-600'
@@ -284,7 +308,7 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
                 })}
                 <label
                   title="Pick custom pen colour"
-                  className="w-6 h-6 rounded-full border border-dashed border-slate-400 dark:border-slate-500 overflow-hidden inline-flex items-center justify-center relative cursor-pointer"
+                  className="w-5.5 h-5.5 rounded-full border border-dashed border-slate-400 dark:border-slate-500 overflow-hidden inline-flex items-center justify-center relative cursor-pointer"
                   style={{ backgroundColor: penSettings.color }}
                 >
                   <input
@@ -310,7 +334,7 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
             </div>
 
             {/* Pen Size & Opacity */}
-            <div className={`grid gap-x-3 gap-y-2 ${isMobile ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            <div className={`grid gap-x-3 gap-y-2 ${isMobile || isInline ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <label className="block space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                   <span>Size</span>
@@ -347,9 +371,9 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
             </div>
           </div>
         ) : (
-          <div className={`grid gap-x-3 gap-y-2 ${isMobile ? 'grid-cols-3' : 'grid-cols-1'}`}>
+          <div className={`grid gap-x-2.5 gap-y-2 ${isMobile || isInline ? 'grid-cols-3' : 'grid-cols-1'}`}>
             <label className="block space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              <div className="flex items-center justify-between text-[10.5px] sm:text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span>Size</span>
                 <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{hairBrushSettings.sizePx}px</span>
               </div>
@@ -368,7 +392,7 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
             </label>
 
             <label className="block space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              <div className="flex items-center justify-between text-[10.5px] sm:text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span>Softness</span>
                 <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{softnessPct}%</span>
               </div>
@@ -387,7 +411,7 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
             </label>
 
             <label className="block space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              <div className="flex items-center justify-between text-[10.5px] sm:text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span>Opacity</span>
                 <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{brushOpacityPct}%</span>
               </div>
@@ -408,28 +432,20 @@ export const ManualToolPanel: React.FC<ManualToolPanelProps> = ({
         )}
       </div>
 
-      {/* Footer: Cancel (discards session changes) + big Done (keeps changes & returns to same step) */}
-      <div className="shrink-0 px-2.5 py-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-slate-50/80 dark:bg-slate-900">
-        <button
-          type="button"
-          data-testid="tool-cancel-btn"
-          onClick={onCancel}
-          className="h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors active:scale-95 whitespace-nowrap"
-        >
-          <X className="w-3.5 h-3.5" />
-          <span>Cancel</span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="tool-done-btn"
-          onClick={onDone}
-          className="flex-1 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-colors active:scale-95 whitespace-nowrap"
-        >
-          <Check className="w-4 h-4 stroke-[2.5]" />
-          <span>Done</span>
-        </button>
-      </div>
+      {/* Footer: Choose (keeps settings, closes panel, tool stays active) */}
+      {!isInline && (
+        <div className="shrink-0 px-2.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900">
+          <button
+            type="button"
+            data-testid="tool-panel-choose-btn"
+            onClick={onChoose}
+            className="w-full h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-colors active:scale-95 whitespace-nowrap"
+          >
+            <Check className="w-4 h-4 stroke-[2.5]" />
+            <span>Choose</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

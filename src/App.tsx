@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Columns2,
   Eraser,
   Grid,
   Hand,
@@ -18,11 +21,27 @@ import { UploadStep } from './components/UploadStep';
 import { StudioCanvas } from './components/StudioCanvas';
 import { StudioControls } from './components/StudioControls';
 import { StudioToolButton } from './components/StudioToolButton';
-import { ManualToolPanel, type ManualToolTab } from './components/ManualToolPanel';
+import { ManualToolPanel } from './components/ManualToolPanel';
+import { ManualToolFloatingBar } from './components/ManualToolFloatingBar';
+import {
+  INITIAL_MANUAL_TOOL_SESSION,
+  chooseToolSettings,
+  dismissToolSettingsX,
+  finishToolSession,
+  hasManualSessionStrokes,
+  openToolFromUi,
+  recordSessionRedo,
+  recordSessionReset,
+  recordSessionStrokeCommit,
+  recordSessionUndo,
+  type ManualToolSessionState,
+  type ManualToolTab
+} from './utils/manualToolFlow';
 import { PrintSheetModal } from './components/PrintSheetModal';
 import { HdCompareModal } from './components/HdCompareModal';
 import { ContentSection } from './components/ContentSection';
 import { FaqSection } from './components/FaqSection';
+import { BottomCtaBanner } from './components/BottomCtaBanner';
 import { CountryGuideSection } from './components/CountryGuideSection';
 import { Footer } from './components/Footer';
 import { InfoPage, type InfoPageType } from './components/Modals';
@@ -136,7 +155,12 @@ import {
   type PreviewCountOption,
   type StudioGradientConfig
 } from './utils/backgroundStudio';
-import { runGeneralHD, runMattingHR } from './services/cloudBgRemoval';
+import { prewarmBgRemoval, runGeneralHD, runMattingHR } from './services/cloudBgRemoval';
+import {
+  releaseCanvas,
+  resolveSourceDimensionsForOutput,
+  yieldNextFrame
+} from './utils/mobilePerf';
 import {
   runHdUpscale,
   type HdUpscaleProgress,
@@ -156,6 +180,7 @@ import {
 } from './utils/maskProcessing';
 import { resolveOutputDimensions } from './utils/photoSizes';
 import {
+  buildFullResCutoutCanvas,
   exportPhotoWithPreset,
   exportSinglePhotoPDF,
   loadImageWithExifFix,
@@ -175,7 +200,11 @@ import {
   type PhotoTransformSettings
 } from './utils/photoEffects';
 import { loadStudioPreferences, saveStudioPreferences } from './utils/preferences';
-import { hasStudioUnsavedEdits } from './utils/processingUi';
+import {
+  HD_LIMIT_MESSAGE,
+  hasStudioUnsavedEdits,
+  isQuotaOrRateLimitError
+} from './utils/processingUi';
 import {
   DEFAULT_TEMPLATE_LOOK_SLIDERS,
   DEFAULT_TEMPLATE_LOOK_STATE,
@@ -326,6 +355,18 @@ export function App() {
   const [showGuides, setShowGuides] = useState(() => Boolean(initialCountryPage));
   const [showCheckerboard, setShowCheckerboard] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [isMobileInline, setIsMobileInline] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const mobileInlineScrollRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileInline(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
   const [editingEnabled, setEditingEnabled] = useState(() => {
     if (!initialCountryPage) return true;
     if (initialCountryPage.id === 'us-visa') return !getUsPhotoPresetById(DEFAULT_US_PRESET_ID).editingOffByDefault;
@@ -346,6 +387,8 @@ export function App() {
   const [isRunningMaxQuality, setIsRunningMaxQuality] = useState(false);
   const [progress, setProgress] = useState<StudioProgress | null>(null);
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [hdLimitReached, setHdLimitReached] = useState(false);
+  const [hdLimitBannerDismissed, setHdLimitBannerDismissed] = useState(false);
 
   const manualDeltaRef = useRef<Int16Array | null>(null);
   const [deltaVersion, setDeltaVersion] = useState(0);
@@ -358,7 +401,7 @@ export function App() {
     if (initialCountryPage?.id === 'saudi-photo') return getSaudiPhotoPresetById(DEFAULT_SAUDI_PRESET_ID).presetSizeId;
     if (initialCountryPage?.id === 'uk-visa') return getUkPhotoPresetById(DEFAULT_UK_PRESET_ID).presetSizeId;
     if (initialCountryPage?.id === 'us-visa') return getUsPhotoPresetById(DEFAULT_US_PRESET_ID).presetSizeId;
-    return initialCountryPage?.defaultPreset ?? savedPrefs.selectedPreset ?? 'passport';
+    return initialCountryPage?.defaultPreset ?? 'original';
   });
   const [customWidth, setCustomWidth] = useState(
     () =>
@@ -427,7 +470,11 @@ export function App() {
   const [penStrokes, setPenStrokes] = useState<PenStroke[]>([]);
   const [penUndoStack, setPenUndoStack] = useState<PenStroke[][]>([[]]);
   const [penRedoStack, setPenRedoStack] = useState<PenStroke[][]>([]);
-  const [activeManualTool, setActiveManualTool] = useState<ManualToolTab | null>(null);
+  const [manualToolSession, setManualToolSession] = useState<ManualToolSessionState>(INITIAL_MANUAL_TOOL_SESSION);
+  const activeManualTool = manualToolSession.activeTool;
+  const manualToolPanelOpen = Boolean(manualToolSession.activeTool && manualToolSession.panelOpen);
+  const floatingToolBarVisible = Boolean(manualToolSession.activeTool && !manualToolSession.panelOpen);
+  const hasSessionStrokes = hasManualSessionStrokes(manualToolSession);
   const [splitCompareActive, setSplitCompareActive] = useState(false);
   const [studioViewZoom, setStudioViewZoom] = useState(1);
   const toolSessionSnapshotRef = useRef<{
@@ -437,6 +484,10 @@ export function App() {
     penStrokes: PenStroke[];
     penUndoStack: PenStroke[][];
     penRedoStack: PenStroke[][];
+    hairBrushSettings: HairBrushSettings;
+    penSettings: PenSettings;
+  } | null>(null);
+  const panelSettingsSnapshotRef = useRef<{
     hairBrushSettings: HairBrushSettings;
     penSettings: PenSettings;
   } | null>(null);
@@ -492,6 +543,7 @@ export function App() {
   const [appError, setAppError] = useState<{ title: string; message: string; canRetry?: boolean } | null>(null);
   const [estimatedFileInfo, setEstimatedFileInfo] = useState<{ sizeBytes: number; width: number; height: number; downscaled: boolean } | null>(null);
   const [refinedCutoutCanvas, setRefinedCutoutCanvas] = useState<HTMLCanvasElement | null>(null);
+  const refinedAlphaRef = useRef<Uint8Array | null>(null);
   const [rawAiCutoutCanvas, setRawAiCutoutCanvas] = useState<HTMLCanvasElement | null>(null);
 
   // High Resolution Converter (UpscalerJS — lazy loaded only when user clicks Convert)
@@ -519,6 +571,11 @@ export function App() {
       /* ignore storage errors */
     }
   }, [theme]);
+
+  // Quietly pre-warm the background removal session after initial UI paint
+  useEffect(() => {
+    return prewarmBgRemoval();
+  }, []);
 
   // Save ONLY last colour, size, and KB choice in localStorage (never photos)
   useEffect(() => {
@@ -630,6 +687,8 @@ export function App() {
         }
         setShowGuides(true);
       } else {
+        setSelectedPreset('original');
+        setTemplateFrameState({ ...DEFAULT_TEMPLATE_FRAME_STATE });
         setEditingEnabled(true);
       }
     };
@@ -643,9 +702,9 @@ export function App() {
 
   // Sync document title, meta tags, canonical URL, and FAQPage JSON-LD schema per page
   useEffect(() => {
-    const defaultTitle = 'Stamp Size Photo Background Change Online Free';
+    const defaultTitle = 'Cropzilly — Instant Stamp & ID Photo Studio';
     const defaultDesc =
-      'Change stamp size and passport photo background to white, light blue, or royal blue at 300 DPI with HD AI cutouts and multi-copy print sheets.';
+      'Cropzilly lets you change photo backgrounds, crop exact 300 DPI stamp and passport sizes, and generate print-ready sheets in seconds.';
     const nextTitle = activeHubCountryConfig
       ? activeHubCountryConfig.seo.title
       : isStudentHubRoute
@@ -740,10 +799,11 @@ export function App() {
     setPenStrokes([]);
     setPenUndoStack([[]]);
     setPenRedoStack([]);
-    setActiveManualTool(null);
+    setManualToolSession(INITIAL_MANUAL_TOOL_SESSION);
     setSplitCompareActive(false);
     setStudioViewZoom(1);
     toolSessionSnapshotRef.current = null;
+    panelSettingsSnapshotRef.current = null;
     setCloudError(null);
     setIsProcessing(false);
     setIsRunningMaxQuality(false);
@@ -871,6 +931,8 @@ export function App() {
       }
       setShowGuides(true);
     } else {
+      setSelectedPreset('original');
+      setTemplateFrameState({ ...DEFAULT_TEMPLATE_FRAME_STATE });
       setEditingEnabled(true);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -889,6 +951,18 @@ export function App() {
   const handleStepChange = (step: StudioStepId) => {
     setActiveStep(step);
     if (activeInfoPage) navigateInfoPage(null);
+    if (window.innerWidth < 768) {
+      setMobileSheetOpen(false);
+      // Tapping a step on mobile swaps inline settings directly (exits Erase/Restore/Pen session).
+      if (activeManualTool) {
+        toolSessionSnapshotRef.current = null;
+        panelSettingsSnapshotRef.current = null;
+        setManualToolSession(finishToolSession());
+        setToolMode('frame');
+      }
+      if (mobileInlineScrollRef.current) mobileInlineScrollRef.current.scrollTop = 0;
+      return;
+    }
     if (originalImage && window.innerWidth < 1024) {
       setMobileSheetOpen(true);
     }
@@ -902,9 +976,8 @@ export function App() {
   }, [cutoutData, maskView]);
 
   const outputDims = useMemo(() => {
-    const srcW = cutoutData?.width ?? originalImage?.naturalWidth ?? 413;
-    const srcH = cutoutData?.height ?? originalImage?.naturalHeight ?? 531;
-    return resolveOutputDimensions(selectedPreset, srcW, srcH, customWidth, customHeight, customUnit);
+    const src = resolveSourceDimensionsForOutput(originalImage, cutoutData);
+    return resolveOutputDimensions(selectedPreset, src.width, src.height, customWidth, customHeight, customUnit);
   }, [selectedPreset, cutoutData, originalImage, customWidth, customHeight, customUnit]);
 
   const qualityReport = useMemo<PhotoQualityReport | null>(() => {
@@ -1011,11 +1084,13 @@ export function App() {
     setProgress(null);
   }, []);
 
-  const executeMattingHR = useCallback(async (file: File | Blob, imgEl: HTMLImageElement) => {
+  const executeMattingHR = useCallback(async (file: File | Blob, imgEl: HTMLImageElement, presetOverride?: PresetSizeId) => {
     const token = ++processingTokenRef.current;
+    const effectivePreset = presetOverride ?? selectedPreset;
     setIsProcessing(true);
     setCloudError(null);
     setProgress({ stage: 'uploading', label: 'Working...' });
+    await yieldNextFrame();
     try {
       const result = await runMattingHR(file, imgEl, (stage) => {
         if (processingTokenRef.current === token) setProgress(stage);
@@ -1029,16 +1104,23 @@ export function App() {
       setMaskView('matting');
       setComparisonMode('after');
       setDeltaVersion((v) => v + 1);
-      const dims = resolveOutputDimensions(selectedPreset, result.width, result.height, customWidth, customHeight, customUnit);
+      const src = resolveSourceDimensionsForOutput(imgEl, result);
+      const dims = resolveOutputDimensions(effectivePreset, src.width, src.height, customWidth, customHeight, customUnit);
       const nextCrop = activeUkPreset?.noManualCrop
         ? { centerX: 0.5, centerY: 0.5, zoom: 1.0, rotation: 0 }
-        : computeSmartCropTransform(result.mattingAlpha, result.width, result.height, dims.widthPx, dims.heightPx, selectedPreset === 'original');
+        : computeSmartCropTransform(result.mattingAlpha, result.width, result.height, dims.widthPx, dims.heightPx, effectivePreset === 'original');
       initialCropRef.current = { ...nextCrop };
       setCrop(nextCrop);
       setSavedAfterLastEdit(false);
     } catch (err) {
       if (processingTokenRef.current !== token) return;
-      setCloudError(err instanceof Error ? err.message : String(err));
+      if (isQuotaOrRateLimitError(err)) {
+        setHdLimitReached(true);
+        setHdLimitBannerDismissed(false);
+        setCloudError(HD_LIMIT_MESSAGE);
+      } else {
+        setCloudError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       if (processingTokenRef.current === token) {
         setIsProcessing(false);
@@ -1048,29 +1130,36 @@ export function App() {
   }, [selectedPreset, customWidth, customHeight, customUnit, activeUkPreset?.noManualCrop]);
 
   const handleRunMaxQuality = useCallback(async () => {
-    if (!originalFile || !cutoutData || isRunningMaxQuality) return;
+    if (!originalFile || !cutoutData || isRunningMaxQuality || hdLimitReached) return;
     const token = ++processingTokenRef.current;
     setIsRunningMaxQuality(true);
     setCloudError(null);
     setProgress({ stage: 'uploading', label: 'Preparing HD (third-party cloud server)...' });
+    await yieldNextFrame();
     try {
       const { generalAlpha, engineLabel } = await runGeneralHD(originalFile, cutoutData.width, cutoutData.height, (stage) => {
         if (processingTokenRef.current === token) setProgress(stage);
-      });
+      }, originalImage);
       if (processingTokenRef.current !== token) return;
       const combinedAlpha = combineMasksByRegion(cutoutData.mattingAlpha, generalAlpha, cutoutData.hairRegionMask, cutoutData.width, cutoutData.height);
       setCutoutData((prev) => prev ? { ...prev, generalAlpha, combinedAlpha, generalEngineLabel: engineLabel } : prev);
       setMaskView('combined');
     } catch (err) {
       if (processingTokenRef.current !== token) return;
-      setCloudError(err instanceof Error ? err.message : String(err));
+      if (isQuotaOrRateLimitError(err)) {
+        setHdLimitReached(true);
+        setHdLimitBannerDismissed(false);
+        setMaskView('matting');
+      } else {
+        setCloudError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       if (processingTokenRef.current === token) {
         setIsRunningMaxQuality(false);
         setProgress(null);
       }
     }
-  }, [originalFile, cutoutData, isRunningMaxQuality]);
+  }, [originalFile, originalImage, cutoutData, isRunningMaxQuality, hdLimitReached]);
 
   useEffect(() => {
     if (!cutoutData || !activeBaseAlpha) { setRawAiCutoutCanvas(null); return; }
@@ -1088,10 +1177,15 @@ export function App() {
   }, [cutoutData, activeBaseAlpha, maskView]);
 
   useEffect(() => {
-    if (!cutoutData || !activeBaseAlpha) { setRefinedCutoutCanvas(null); return; }
+    if (!cutoutData || !activeBaseAlpha) {
+      refinedAlphaRef.current = null;
+      setRefinedCutoutCanvas(null);
+      return;
+    }
     const timer = window.setTimeout(() => {
       const baseRgb = maskView === 'matting' && cutoutData.modelCutoutRgba ? cutoutData.modelCutoutRgba : cutoutData.origRgba;
-      const { rgba } = buildStudioCutoutRgba(baseRgb, activeBaseAlpha, cutoutData.hairRegionMask, manualDeltaRef.current, cutoutData.width, cutoutData.height, hairSettings, bodySettings);
+      const { rgba, refinedAlpha } = buildStudioCutoutRgba(baseRgb, activeBaseAlpha, cutoutData.hairRegionMask, manualDeltaRef.current, cutoutData.width, cutoutData.height, hairSettings, bodySettings);
+      refinedAlphaRef.current = refinedAlpha;
       const canvas = document.createElement('canvas');
       canvas.width = cutoutData.width;
       canvas.height = cutoutData.height;
@@ -1422,8 +1516,19 @@ export function App() {
         !transparentAllowed,
         composeExtras
       );
-      const preview = await exportPhotoWithPreset(composed, downloadPreset, customTargetKb);
-      setEstimatedFileInfo({ sizeBytes: preview.sizeBytes, width: preview.width, height: preview.height, downscaled: preview.downscaled });
+      try {
+        const preview = await exportPhotoWithPreset(composed, downloadPreset, customTargetKb, {
+          blobOnly: true
+        });
+        setEstimatedFileInfo({
+          sizeBytes: preview.sizeBytes,
+          width: preview.width,
+          height: preview.height,
+          downscaled: preview.downscaled
+        });
+      } finally {
+        releaseCanvas(composed);
+      }
     }, 240);
     return () => window.clearTimeout(timer);
   }, [activeExportSourceCanvas, bgColor, customColor, crop, outputDims, downloadPreset, customTargetKb, composeExtras]);
@@ -1453,15 +1558,17 @@ export function App() {
     setRefinedCutoutCanvas(null);
     setRawAiCutoutCanvas(null);
     manualDeltaRef.current = null;
+    refinedAlphaRef.current = null;
     setUndoStack([]);
     setRedoStack([]);
     setPenStrokes([]);
     setPenUndoStack([[]]);
     setPenRedoStack([]);
-    setActiveManualTool(null);
+    setManualToolSession(INITIAL_MANUAL_TOOL_SESSION);
     setSplitCompareActive(false);
     setStudioViewZoom(1);
     toolSessionSnapshotRef.current = null;
+    panelSettingsSnapshotRef.current = null;
     setCloudError(null);
     setMaskView('matting');
     setComparisonMode('after');
@@ -1491,8 +1598,12 @@ export function App() {
       backgroundId: null,
       sliders: { ...DEFAULT_BACKGROUND_SLIDERS }
     });
+    setTemplateFrameState({ ...DEFAULT_TEMPLATE_FRAME_STATE });
     setTemplatesModalOpen(false);
     setTemplateBeforeAfter(false);
+    if (!activeCountryPage) {
+      setSelectedPreset('original');
+    }
 
     // Lazy-load MediaPipe Face Landmarker on device (never blocks upload or background removal)
     setFaceModelStatus('loading');
@@ -1533,9 +1644,11 @@ export function App() {
       setSavedAfterLastEdit(false);
     } else {
       setEditingEnabled(true);
-      initialCropRef.current = { centerX: 0.5, centerY: 0.45, zoom: 1.0, rotation: 0 };
+      const baseCrop = { centerX: 0.5, centerY: 0.5, zoom: 1.0, rotation: 0 };
+      initialCropRef.current = { ...baseCrop };
+      if (!activeCountryPage) setCrop(baseCrop);
       setSavedAfterLastEdit(false);
-      executeMattingHR(file, imgEl);
+      executeMattingHR(file, imgEl, !activeCountryPage ? 'original' : undefined);
     }
   };
 
@@ -1555,9 +1668,16 @@ export function App() {
   const handleSelectPreset = (id: PresetSizeId) => {
     if (activeUkPreset?.noManualCrop) return;
     setSelectedPreset(id);
+    if (id === 'original') {
+      const origCrop = { centerX: 0.5, centerY: 0.5, zoom: 1.0, rotation: 0 };
+      initialCropRef.current = { ...origCrop };
+      setCrop(origCrop);
+      return;
+    }
     if (cutoutData && activeBaseAlpha) {
-      const dims = resolveOutputDimensions(id, cutoutData.width, cutoutData.height, customWidth, customHeight, customUnit);
-      setCrop(computeSmartCropTransform(activeBaseAlpha, cutoutData.width, cutoutData.height, dims.widthPx, dims.heightPx, id === 'original'));
+      const src = resolveSourceDimensionsForOutput(originalImage, cutoutData);
+      const dims = resolveOutputDimensions(id, src.width, src.height, customWidth, customHeight, customUnit);
+      setCrop(computeSmartCropTransform(activeBaseAlpha, cutoutData.width, cutoutData.height, dims.widthPx, dims.heightPx, false));
     }
   };
 
@@ -1652,7 +1772,7 @@ export function App() {
     setCustomTargetKb(resolved.defaultTargetKb);
     setExportFormat(resolveActiveSaudiExportFormat(resolved, resolved.defaultDownloadPreset));
     setShowGuides(true);
-    // Keep neutral 0 edge cleanup so hijab / head coverings are never trimmed
+    // Reset hair & body edge cleanup controls to defaults
     setHairSettings({ ...DEFAULT_HAIR_SETTINGS });
     setBodySettings({ ...DEFAULT_BODY_SETTINGS });
 
@@ -1884,6 +2004,7 @@ export function App() {
     setUndoStack((prev) => { const next = [...prev, snap]; return next.length > MAX_UNDO_HISTORY ? next.slice(next.length - MAX_UNDO_HISTORY) : next; });
     setRedoStack([]);
     setDeltaVersion((v) => v + 1);
+    setManualToolSession((s) => (s.activeTool === 'erase' || s.activeTool === 'restore' ? recordSessionStrokeCommit(s) : s));
   };
 
   const handleUndo = () => {
@@ -1894,6 +2015,7 @@ export function App() {
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => [...prev, current]);
     setDeltaVersion((v) => v + 1);
+    setManualToolSession((s) => (s.activeTool === 'erase' || s.activeTool === 'restore' ? recordSessionUndo(s) : s));
   };
 
   const handleRedo = () => {
@@ -1903,19 +2025,19 @@ export function App() {
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev, nextSnap]);
     setDeltaVersion((v) => v + 1);
+    setManualToolSession((s) => (s.activeTool === 'erase' || s.activeTool === 'restore' ? recordSessionRedo(s) : s));
   };
 
   const handlePenStrokeCommit = (stroke: PenStroke) => {
     if (!stroke.points || stroke.points.length === 0) return;
-    setPenStrokes((prev) => {
-      const next = [...prev, stroke];
-      setPenUndoStack((u) => {
-        const updated = [...u, clonePenStrokes(next)];
-        return updated.length > MAX_UNDO_HISTORY ? updated.slice(updated.length - MAX_UNDO_HISTORY) : updated;
-      });
-      setPenRedoStack([]);
-      return next;
+    setPenStrokes((prev) => [...prev, stroke]);
+    setPenUndoStack((u) => {
+      const base = u[u.length - 1] ?? [];
+      const updated = [...u, [...clonePenStrokes(base), stroke]];
+      return updated.length > MAX_UNDO_HISTORY ? updated.slice(updated.length - MAX_UNDO_HISTORY) : updated;
     });
+    setPenRedoStack([]);
+    setManualToolSession((s) => (s.activeTool === 'pen' ? recordSessionStrokeCommit(s) : s));
   };
 
   const handleClearPen = () => {
@@ -1926,6 +2048,7 @@ export function App() {
       return updated.length > MAX_UNDO_HISTORY ? updated.slice(updated.length - MAX_UNDO_HISTORY) : updated;
     });
     setPenRedoStack([]);
+    setManualToolSession((s) => (s.activeTool === 'pen' ? recordSessionReset(s, true) : s));
   };
 
   const handlePenUndo = () => {
@@ -1935,6 +2058,7 @@ export function App() {
     setPenStrokes(clonePenStrokes(previous));
     setPenUndoStack((prev) => prev.slice(0, -1));
     setPenRedoStack((prev) => [...prev, current]);
+    setManualToolSession((s) => (s.activeTool === 'pen' ? recordSessionUndo(s) : s));
   };
 
   const handlePenRedo = () => {
@@ -1943,9 +2067,11 @@ export function App() {
     setPenStrokes(clonePenStrokes(nextSnap));
     setPenRedoStack((prev) => prev.slice(0, -1));
     setPenUndoStack((prev) => [...prev, nextSnap]);
+    setManualToolSession((s) => (s.activeTool === 'pen' ? recordSessionRedo(s) : s));
   };
 
   const handleResetToAiResult = () => {
+    const hadManualMarks = undoStack.length > 1;
     setHairSettings({ ...DEFAULT_HAIR_SETTINGS });
     setBodySettings({ ...DEFAULT_BODY_SETTINGS });
     setComparisonMode('after');
@@ -1955,79 +2081,131 @@ export function App() {
       setUndoStack([new Int16Array(empty)]);
       setRedoStack([]);
       setDeltaVersion((v) => v + 1);
+      setManualToolSession((s) =>
+        s.activeTool === 'erase' || s.activeTool === 'restore'
+          ? recordSessionReset(s, hadManualMarks)
+          : s
+      );
     }
   };
 
+  const getFullResExportSourceCanvas = (): { canvas: HTMLCanvasElement; isTemporary: boolean } | null => {
+    if (!editingEnabled) {
+      return originalExportCanvas ? { canvas: originalExportCanvas, isTemporary: false } : null;
+    }
+    if (originalImage && cutoutData && refinedAlphaRef.current) {
+      const fullW = originalImage.naturalWidth || originalImage.width;
+      const fullH = originalImage.naturalHeight || originalImage.height;
+      if (
+        refinedCutoutCanvas &&
+        refinedCutoutCanvas.width === fullW &&
+        refinedCutoutCanvas.height === fullH
+      ) {
+        return { canvas: refinedCutoutCanvas, isTemporary: false };
+      }
+      return {
+        canvas: buildFullResCutoutCanvas(
+          originalImage,
+          refinedAlphaRef.current,
+          cutoutData.width,
+          cutoutData.height
+        ),
+        isTemporary: true
+      };
+    }
+    return activeExportSourceCanvas ? { canvas: activeExportSourceCanvas, isTemporary: false } : null;
+  };
+
   const handleDownloadSingle = async (preset: DownloadPreset) => {
-    if (!activeExportSourceCanvas) return;
+    const source = getFullResExportSourceCanvas();
+    if (!source) return;
     if (!(activeUkPreset?.isPassportPreset && preset === 'custom_kb')) {
       setDownloadPreset(preset);
     }
     const transparentAllowed = preset === 'high_png' || preset === 'std_webp';
-    const composed = renderComposedPhoto(
-      activeExportSourceCanvas,
-      bgColor,
-      customColor,
-      crop,
-      outputDims.widthPx,
-      outputDims.heightPx,
-      !transparentAllowed,
-      composeExtras
-    );
-    const result = await exportPhotoWithPreset(composed, preset, customTargetKb);
-    const ext =
-      result.mimeType === 'image/png'
-        ? 'png'
-        : result.mimeType === 'image/webp'
-        ? 'webp'
-        : 'jpg';
-    const link = document.createElement('a');
-    link.href = result.dataUrl;
-    const prefix = activeCountryPage
-      ? isUsPhotoPage
-        ? `us-${usPresetId}`
-        : isUkPhotoPage
-        ? `uk-${ukPresetId}`
-        : isSaudiPhotoPage
-        ? `saudi-${saudiPresetId}`
-        : isPakistanPhotoPage
-        ? `pakistan-${pakistanPresetId}`
-        : isIndiaPhotoPage
-        ? `india-${indiaPresetId}`
-        : activeCountryPage.id
-      : 'stamp-photo';
-    link.download = `${prefix}-${selectedPreset}-${result.width}x${result.height}.${ext}`;
-    link.click();
-    setSavedAfterLastEdit(true);
+    let composed: HTMLCanvasElement | null = null;
+    try {
+      composed = renderComposedPhoto(
+        source.canvas,
+        bgColor,
+        customColor,
+        crop,
+        outputDims.widthPx,
+        outputDims.heightPx,
+        !transparentAllowed,
+        composeExtras
+      );
+      const result = await exportPhotoWithPreset(composed, preset, customTargetKb, {
+        blobOnly: true
+      });
+      const ext =
+        result.mimeType === 'image/png'
+          ? 'png'
+          : result.mimeType === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+      const prefix = activeCountryPage
+        ? isUsPhotoPage
+          ? `us-${usPresetId}`
+          : isUkPhotoPage
+          ? `uk-${ukPresetId}`
+          : isSaudiPhotoPage
+          ? `saudi-${saudiPresetId}`
+          : isPakistanPhotoPage
+          ? `pakistan-${pakistanPresetId}`
+          : isIndiaPhotoPage
+          ? `india-${indiaPresetId}`
+          : activeCountryPage.id
+        : 'cropzilly';
+      const objectUrl = result.blob ? URL.createObjectURL(result.blob) : null;
+      const link = document.createElement('a');
+      link.href = objectUrl ?? result.dataUrl;
+      link.download = `${prefix}-${selectedPreset}-${result.width}x${result.height}.${ext}`;
+      link.click();
+      if (objectUrl) {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      }
+      setSavedAfterLastEdit(true);
+    } finally {
+      if (composed) releaseCanvas(composed);
+      if (source.isTemporary) releaseCanvas(source.canvas);
+    }
   };
 
   const handleDownloadSinglePdf = () => {
-    if (!activeExportSourceCanvas) return;
-    const composed = renderComposedPhoto(
-      activeExportSourceCanvas,
-      bgColor,
-      customColor,
-      crop,
-      outputDims.widthPx,
-      outputDims.heightPx,
-      true,
-      composeExtras
-    );
-    const prefix = activeCountryPage
-      ? isUsPhotoPage
-        ? `us-${usPresetId}`
-        : isUkPhotoPage
-        ? `uk-${ukPresetId}`
-        : isSaudiPhotoPage
-        ? `saudi-${saudiPresetId}`
-        : isPakistanPhotoPage
-        ? `pakistan-${pakistanPresetId}`
-        : isIndiaPhotoPage
-        ? `india-${indiaPresetId}`
-        : activeCountryPage.id
-      : 'stamp-photo';
-    exportSinglePhotoPDF(composed, `${prefix}-${selectedPreset}-${composed.width}x${composed.height}.pdf`);
-    setSavedAfterLastEdit(true);
+    const source = getFullResExportSourceCanvas();
+    if (!source) return;
+    let composed: HTMLCanvasElement | null = null;
+    try {
+      composed = renderComposedPhoto(
+        source.canvas,
+        bgColor,
+        customColor,
+        crop,
+        outputDims.widthPx,
+        outputDims.heightPx,
+        true,
+        composeExtras
+      );
+      const prefix = activeCountryPage
+        ? isUsPhotoPage
+          ? `us-${usPresetId}`
+          : isUkPhotoPage
+          ? `uk-${ukPresetId}`
+          : isSaudiPhotoPage
+          ? `saudi-${saudiPresetId}`
+          : isPakistanPhotoPage
+          ? `pakistan-${pakistanPresetId}`
+          : isIndiaPhotoPage
+          ? `india-${indiaPresetId}`
+          : activeCountryPage.id
+        : 'cropzilly';
+      exportSinglePhotoPDF(composed, `${prefix}-${selectedPreset}-${composed.width}x${composed.height}.pdf`);
+      setSavedAfterLastEdit(true);
+    } finally {
+      if (composed) releaseCanvas(composed);
+      if (source.isTemporary) releaseCanvas(source.canvas);
+    }
   };
 
   const handleDownloadRawMask = () => {
@@ -2037,7 +2215,7 @@ export function App() {
       const url = URL.createObjectURL(cutoutData.rawMaskPngBlob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `raw-ai-mask-${safeWeight}.png`;
+      link.download = `cropzilly-mask-${safeWeight}.png`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
       return;
@@ -2059,24 +2237,30 @@ export function App() {
     ctx.putImageData(imgData, 0, 0);
     const link = document.createElement('a');
     link.href = canvas.toDataURL('image/png');
-    link.download = `raw-ai-mask-${safeWeight}.png`;
+    link.download = `cropzilly-mask-${safeWeight}.png`;
     link.click();
+    releaseCanvas(canvas);
   };
 
   const handleOpenPrintSheet = () => {
-    if (activeExportSourceCanvas) {
-      setPrintPhotoCanvas(
-        renderComposedPhoto(
-          activeExportSourceCanvas,
-          bgColor,
-          customColor,
-          crop,
-          outputDims.widthPx,
-          outputDims.heightPx,
-          true,
-          composeExtras
-        )
-      );
+    const source = getFullResExportSourceCanvas();
+    if (source) {
+      try {
+        setPrintPhotoCanvas(
+          renderComposedPhoto(
+            source.canvas,
+            bgColor,
+            customColor,
+            crop,
+            outputDims.widthPx,
+            outputDims.heightPx,
+            true,
+            composeExtras
+          )
+        );
+      } finally {
+        if (source.isTemporary) releaseCanvas(source.canvas);
+      }
     } else {
       setPrintPhotoCanvas(null);
     }
@@ -2174,7 +2358,7 @@ export function App() {
     const dataUrl = format === 'png' ? out.toDataURL(mime) : out.toDataURL(mime, 0.96);
     const link = document.createElement('a');
     link.href = dataUrl;
-    link.download = `stamp-photo-${hdTarget}-${hdResult.modelId}-${hdResult.width}x${hdResult.height}.${format}`;
+    link.download = `cropzilly-${hdTarget}-${hdResult.modelId}-${hdResult.width}x${hdResult.height}.${format}`;
     link.click();
     setSavedAfterLastEdit(true);
   };
@@ -2196,8 +2380,15 @@ export function App() {
   const openManualToolPanel = (tab: ManualToolTab) => {
     setSplitCompareActive(false);
     setMobileSheetOpen(false);
+    if (mobileInlineScrollRef.current) mobileInlineScrollRef.current.scrollTop = 0;
     captureToolSessionSnapshot();
-    setActiveManualTool(tab);
+    if (!panelSettingsSnapshotRef.current) {
+      panelSettingsSnapshotRef.current = {
+        hairBrushSettings: { ...hairBrushSettings },
+        penSettings: { ...penSettings }
+      };
+    }
+    setManualToolSession((prev) => openToolFromUi(prev, tab));
     if (tab === 'pen') {
       setToolMode('pen');
     } else {
@@ -2207,9 +2398,35 @@ export function App() {
     }
   };
 
+  const handleManualToolChoose = () => {
+    panelSettingsSnapshotRef.current = null;
+    setManualToolSession((prev) => chooseToolSettings(prev));
+    if (activeManualTool === 'pen') {
+      setToolMode('pen');
+    } else if (activeManualTool === 'erase' || activeManualTool === 'restore') {
+      setToolMode('hair-brush');
+    }
+  };
+
+  const handleManualToolDismissX = () => {
+    const pSnap = panelSettingsSnapshotRef.current;
+    if (pSnap) {
+      setHairBrushSettings({ ...pSnap.hairBrushSettings });
+      setPenSettings({ ...pSnap.penSettings });
+    }
+    panelSettingsSnapshotRef.current = null;
+
+    if (!hasSessionStrokes) {
+      toolSessionSnapshotRef.current = null;
+    }
+    setManualToolSession((prev) => dismissToolSettingsX(prev));
+    setToolMode('frame');
+  };
+
   const handleManualToolDone = () => {
     toolSessionSnapshotRef.current = null;
-    setActiveManualTool(null);
+    panelSettingsSnapshotRef.current = null;
+    setManualToolSession(finishToolSession());
     setToolMode('frame');
   };
 
@@ -2229,24 +2446,17 @@ export function App() {
       setDeltaVersion((v) => v + 1);
     }
     toolSessionSnapshotRef.current = null;
-    setActiveManualTool(null);
+    panelSettingsSnapshotRef.current = null;
+    setManualToolSession(finishToolSession());
     setToolMode('frame');
   };
 
   const activateBrush = (mode: 'erase-gap' | 'restore-strand') => {
     const tab: ManualToolTab = mode === 'erase-gap' ? 'erase' : 'restore';
-    if (activeManualTool === tab) {
-      handleManualToolDone();
-      return;
-    }
     openManualToolPanel(tab);
   };
 
   const activatePenTool = () => {
-    if (activeManualTool === 'pen') {
-      handleManualToolDone();
-      return;
-    }
     openManualToolPanel('pen');
   };
 
@@ -2446,7 +2656,8 @@ export function App() {
       setTemplateFrameState({ ...DEFAULT_TEMPLATE_FRAME_STATE });
       setTemplateBeforeAfter(false);
     },
-    onToggleTemplateBeforeAfter: () => setTemplateBeforeAfter((v) => !v)
+    onToggleTemplateBeforeAfter: () => setTemplateBeforeAfter((v) => !v),
+    onOpenManualTool: (tool: ManualToolTab) => openManualToolPanel(tool)
   };
 
   return (
@@ -2454,7 +2665,7 @@ export function App() {
       id="top"
       ref={studioShellRef}
       className={`flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors ${
-        isStudioMode ? 'h-dvh overflow-hidden' : 'min-h-screen'
+        isStudioMode ? 'h-[100dvh] max-h-[100dvh] overflow-hidden' : 'min-h-screen'
       }`}
     >
       <input ref={hiddenFileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/jpg" onChange={handleTopUploadFile} className="hidden" />
@@ -2552,7 +2763,7 @@ export function App() {
         </>
       ) : isStudioMode ? (
         /* Full-screen Studio Layout: Left Tool Rail + Centre Canvas + Right Settings Panel */
-        <div className={`flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden ${activeManualTool ? 'pb-0' : 'pb-14'} lg:pb-0`}>
+        <div className={`flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden pb-0 ${manualToolPanelOpen ? 'md:pb-0' : 'md:pb-14'} lg:pb-0`}>
           {/* Desktop Left Vertical Tool Rail */}
           <aside
             aria-label="Studio tools"
@@ -2645,8 +2856,8 @@ export function App() {
             </StudioToolButton>
           </aside>
 
-          {/* Centre Canvas */}
-          <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {/* Centre Canvas (~45dvh on mobile < 768px in 100dvh flex column so settings fill all remaining height) */}
+          <main className="h-[45dvh] shrink-0 md:h-auto md:flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
             <StudioCanvas
               originalImage={originalImage}
               cutoutData={editingEnabled ? cutoutData : null}
@@ -2712,14 +2923,198 @@ export function App() {
               onToggleSplitCompare={() => setSplitCompareActive((v) => !v)}
               viewZoomOverride={studioViewZoom}
               onViewZoomChange={setStudioViewZoom}
-              hideMobileStepNav={Boolean(activeManualTool)}
-              compactEditingChrome={Boolean(activeManualTool)}
+              hideMobileStepNav={isMobileInline ? true : manualToolPanelOpen}
+              compactEditingChrome={isMobileInline ? false : manualToolPanelOpen}
+              floatingToolBarOpen={isMobileInline ? false : floatingToolBarVisible}
+              hdLimitReached={hdLimitReached}
+              hdLimitNoticeVisible={hdLimitReached && !hdLimitBannerDismissed}
+              onDismissHdLimitNotice={() => setHdLimitBannerDismissed(true)}
             />
           </main>
 
-          {/* Mobile Docked Tool Panel (flex sibling under canvas so preview shrinks cleanly & NEVER covers the face) */}
-          {activeManualTool && (
-            <div className="lg:hidden shrink-0 z-30">
+          {/* Mobile-only (< 768px) single Back / Before-After / Next row strictly between photo and settings */}
+          {(() => {
+            const stepIdx = STUDIO_STEPS.findIndex((s) => s.id === activeStep);
+            const prevStep = stepIdx > 0 ? STUDIO_STEPS[stepIdx - 1] : null;
+            const nextStep = stepIdx >= 0 && stepIdx < STUDIO_STEPS.length - 1 ? STUDIO_STEPS[stepIdx + 1] : null;
+            const busy = isProcessing || isRunningMaxQuality;
+            const currentStepMeta = STUDIO_STEPS.find((s) => s.id === activeStep);
+
+            return (
+              <>
+                <div
+                  data-testid="mobile-step-nav-row"
+                  className="md:hidden shrink-0 px-2.5 py-1 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 z-20"
+                >
+                  {prevStep ? (
+                    <button
+                      type="button"
+                      data-testid="mobile-step-back-btn"
+                      onClick={() => handleStepChange(prevStep.id)}
+                      aria-label={`Back to ${prevStep.shortLabel}`}
+                      className="h-9 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 transition-colors active:scale-95 whitespace-nowrap shrink-0"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                      <span>Back</span>
+                    </button>
+                  ) : (
+                    <span className="w-16 shrink-0" aria-hidden="true" />
+                  )}
+
+                  {!busy ? (
+                    <button
+                      type="button"
+                      data-testid="mobile-before-after-btn"
+                      aria-pressed={splitCompareActive}
+                      onClick={() => setSplitCompareActive((v) => !v)}
+                      className={`h-9 px-3 rounded-xl text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap shrink-0 ${
+                        splitCompareActive ? 'before-after-colour-btn-active' : 'before-after-colour-btn'
+                      }`}
+                    >
+                      <Columns2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{splitCompareActive ? 'Close' : 'Before / After'}</span>
+                    </button>
+                  ) : (
+                    <span className="flex-1" aria-hidden="true" />
+                  )}
+
+                  {nextStep ? (
+                    <button
+                      type="button"
+                      data-testid="mobile-step-next-btn"
+                      disabled={busy}
+                      onClick={() => handleStepChange(nextStep.id)}
+                      aria-label={`Next: ${nextStep.shortLabel}`}
+                      className={`min-h-[38px] h-9 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1 transition-colors active:scale-95 whitespace-nowrap shadow-sm disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none shrink-0 ${
+                        busy ? '' : 'mobile-next-glow'
+                      }`}
+                    >
+                      <span>Next</span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                  ) : (
+                    <span className="w-16 shrink-0" aria-hidden="true" />
+                  )}
+                </div>
+
+                {/* Mobile-only (< 768px) inline scrollable settings directly below photo (no sheet, overlay, blur, or X) */}
+                <section
+                  data-testid="mobile-inline-settings"
+                  aria-label="Photo settings"
+                  className="md:hidden flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 overflow-hidden"
+                >
+                  {/* Compact single-row mode switcher: current step settings or Erase / Restore / Pen */}
+                  <div className="shrink-0 px-2.5 py-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900 flex items-center gap-1 overflow-x-auto no-scrollbar">
+                    <button
+                      type="button"
+                      data-testid="mobile-tool-step-btn"
+                      onClick={() => {
+                        if (activeManualTool) {
+                          toolSessionSnapshotRef.current = null;
+                          panelSettingsSnapshotRef.current = null;
+                          setManualToolSession(finishToolSession());
+                          setToolMode('frame');
+                        }
+                      }}
+                      className={`flex-1 min-w-fit h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                        !activeManualTool
+                          ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                      <span>{currentStepMeta?.shortLabel ?? 'Settings'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="mobile-tool-erase-btn"
+                      disabled={brushDisabled}
+                      onClick={() => activateBrush('erase-gap')}
+                      className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors disabled:opacity-35 ${
+                        activeManualTool === 'erase'
+                          ? 'bg-red-600 text-white shadow-xs'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <Eraser className="w-3 h-3 shrink-0" />
+                      <span>Erase</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="mobile-tool-restore-btn"
+                      disabled={brushDisabled}
+                      onClick={() => activateBrush('restore-strand')}
+                      className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors disabled:opacity-35 ${
+                        activeManualTool === 'restore'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <Paintbrush className="w-3 h-3 shrink-0" />
+                      <span>Restore</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="mobile-tool-pen-btn"
+                      disabled={penDisabled}
+                      onClick={activatePenTool}
+                      className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors disabled:opacity-35 ${
+                        activeManualTool === 'pen'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <PenTool className="w-3 h-3 shrink-0" />
+                      <span>Pen</span>
+                    </button>
+                  </div>
+
+                  {/* Single scrolling settings body filling ALL remaining height */}
+                  <div
+                    ref={mobileInlineScrollRef}
+                    data-testid="mobile-inline-settings-scroll"
+                    className="flex-1 min-h-0 overflow-y-auto studio-scroll overscroll-contain bg-white dark:bg-slate-900"
+                  >
+                    {activeManualTool ? (
+                      <ManualToolPanel
+                        variant="mobile-inline"
+                        activeTool={activeManualTool}
+                        onSelectTool={(tab) => openManualToolPanel(tab)}
+                        hasCutout={Boolean(cutoutData)}
+                        hairBrushSettings={hairBrushSettings}
+                        onHairBrushSettingsChange={setHairBrushSettings}
+                        penSettings={penSettings}
+                        onPenSettingsChange={setPenSettings}
+                        onClearPen={handleClearPen}
+                        hasPenStrokes={!isPenLayerEmpty(penStrokes)}
+                        zoom={studioViewZoom}
+                        onZoomOut={() => setStudioViewZoom((z) => Math.max(1, Number((z > 2 ? z - 0.5 : z - 0.25).toFixed(2))))}
+                        onZoomIn={() => setStudioViewZoom((z) => Math.min(8, Number((z >= 2 ? z + 1 : z + 0.5).toFixed(2))))}
+                        onZoomReset={() => setStudioViewZoom(1)}
+                        canUndo={activeManualTool === 'pen' ? penUndoStack.length > 1 : undoStack.length > 1}
+                        canRedo={activeManualTool === 'pen' ? penRedoStack.length > 0 : redoStack.length > 0}
+                        onUndo={activeManualTool === 'pen' ? handlePenUndo : handleUndo}
+                        onRedo={activeManualTool === 'pen' ? handlePenRedo : handleRedo}
+                        onReset={activeManualTool === 'pen' ? handleClearPen : handleResetToAiResult}
+                        showVisaWarning={isSensitivePreset}
+                        onChoose={handleManualToolChoose}
+                        onDismissX={handleManualToolDismissX}
+                      />
+                    ) : (
+                      <StudioControls {...controlsProps} mobileInline />
+                    )}
+                  </div>
+                </section>
+              </>
+            );
+          })()}
+
+          {/* Tablet Docked Tool Settings Panel (768px - 1023px only; < 768px renders inline above) */}
+          {manualToolPanelOpen && activeManualTool && (
+            <div className="hidden md:block lg:hidden shrink-0 z-30">
               <ManualToolPanel
                 variant="mobile-sheet"
                 activeTool={activeManualTool}
@@ -2741,15 +3136,15 @@ export function App() {
                 onRedo={activeManualTool === 'pen' ? handlePenRedo : handleRedo}
                 onReset={activeManualTool === 'pen' ? handleClearPen : handleResetToAiResult}
                 showVisaWarning={isSensitivePreset}
-                onDone={handleManualToolDone}
-                onCancel={handleManualToolCancel}
+                onChoose={handleManualToolChoose}
+                onDismissX={handleManualToolDismissX}
               />
             </div>
           )}
 
-          {/* Desktop Right Settings / Manual Tool Side Panel */}
+          {/* Desktop Right Settings / Manual Tool Settings Panel */}
           <aside className="hidden lg:flex w-[332px] xl:w-[356px] shrink-0 flex-col min-h-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden transition-colors">
-            {activeManualTool ? (
+            {manualToolPanelOpen && activeManualTool ? (
               <ManualToolPanel
                 variant="desktop-panel"
                 activeTool={activeManualTool}
@@ -2771,19 +3166,34 @@ export function App() {
                 onRedo={activeManualTool === 'pen' ? handlePenRedo : handleRedo}
                 onReset={activeManualTool === 'pen' ? handleClearPen : handleResetToAiResult}
                 showVisaWarning={isSensitivePreset}
-                onDone={handleManualToolDone}
-                onCancel={handleManualToolCancel}
+                onChoose={handleManualToolChoose}
+                onDismissX={handleManualToolDismissX}
               />
             ) : (
               <StudioControls {...controlsProps} />
             )}
           </aside>
 
-          {/* Mobile Fixed Bottom Tool Bar (hidden while Erase/Restore/Pen panel is open) */}
+          {/* Compact floating toolbar shown after tapping Choose while tool stays active */}
+          {floatingToolBarVisible && activeManualTool && (
+            <ManualToolFloatingBar
+              activeTool={activeManualTool}
+              canUndo={activeManualTool === 'pen' ? penUndoStack.length > 1 : undoStack.length > 1}
+              canRedo={activeManualTool === 'pen' ? penRedoStack.length > 0 : redoStack.length > 0}
+              canDone={hasSessionStrokes}
+              onOpenSettings={() => openManualToolPanel(activeManualTool)}
+              onUndo={activeManualTool === 'pen' ? handlePenUndo : handleUndo}
+              onRedo={activeManualTool === 'pen' ? handlePenRedo : handleRedo}
+              onCancel={handleManualToolCancel}
+              onDone={handleManualToolDone}
+            />
+          )}
+
+          {/* Tablet Fixed Bottom Tool Bar (768px - 1023px only) */}
           {!activeManualTool && (
             <nav
               aria-label="Mobile studio tools"
-              className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex items-center justify-around px-1"
+              className="hidden md:flex lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 items-center justify-around px-1"
             >
               <button
                 type="button"
@@ -2858,9 +3268,9 @@ export function App() {
             </nav>
           )}
 
-          {/* Mobile Slide-Up Settings Sheet */}
+          {/* Tablet Slide-Up Settings Sheet (768px - 1023px only) */}
           {mobileSheetOpen && (
-            <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end">
+            <div className="hidden md:flex lg:hidden fixed inset-0 z-50 flex-col justify-end">
               <div
                 className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
                 onClick={() => setMobileSheetOpen(false)}
@@ -2973,6 +3383,7 @@ export function App() {
               <>
                 <ContentSection />
                 <FaqSection />
+                <BottomCtaBanner />
               </>
             )}
           </main>

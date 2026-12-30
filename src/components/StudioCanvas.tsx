@@ -84,10 +84,12 @@ import {
 } from '../utils/touchZoom';
 import type { CountryGuideLines } from '../utils/countryPages';
 import {
+  HD_LIMIT_MESSAGE,
   computeFittedPreviewBox,
   deriveProcessingOverlayState,
   formatEngineBadgeState,
   getRotatingProcessingMessage,
+  isQuotaOrRateLimitError,
   sanitizeUserDisplayText,
   shouldShowProcessingCancel
 } from '../utils/processingUi';
@@ -167,6 +169,10 @@ interface StudioCanvasProps {
   onViewZoomChange?: (zoom: number) => void;
   hideMobileStepNav?: boolean;
   compactEditingChrome?: boolean;
+  floatingToolBarOpen?: boolean;
+  hdLimitReached?: boolean;
+  hdLimitNoticeVisible?: boolean;
+  onDismissHdLimitNotice?: () => void;
 }
 
 const HAIR_PARTICLES: { left: string; top: string; size: string; delay: string }[] = [
@@ -249,7 +255,11 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   viewZoomOverride,
   onViewZoomChange,
   hideMobileStepNav = false,
-  compactEditingChrome = false
+  compactEditingChrome = false,
+  floatingToolBarOpen = false,
+  hdLimitReached = false,
+  hdLimitNoticeVisible = false,
+  onDismissHdLimitNotice
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -371,7 +381,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [Boolean(originalImage), isProcessing, isRunningMaxQuality, hideMobileStepNav, compactEditingChrome]);
+  }, [Boolean(originalImage), isProcessing, isRunningMaxQuality, hideMobileStepNav, compactEditingChrome, floatingToolBarOpen]);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -1267,7 +1277,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               { id: 'combined', label: 'Combined' }
             ] as const).map((tab) => {
               const active = maskView === tab.id;
-              const disabledTab = tab.id !== 'matting' && !hasMaxQuality && isRunningMaxQuality;
+              const disabledTab = tab.id !== 'matting' && !hasMaxQuality && (isRunningMaxQuality || hdLimitReached);
               return (
                 <button
                   key={tab.id}
@@ -1282,7 +1292,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                   }}
                   title={
                     tab.id !== 'matting' && !hasMaxQuality
-                      ? 'Run HD (photo goes to a third-party cloud server) and combine by region'
+                      ? hdLimitReached
+                        ? HD_LIMIT_MESSAGE
+                        : 'Run HD (photo goes to a third-party cloud server) and combine by region'
                       : `Show ${tab.label} cutout`
                   }
                   className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md transition-all duration-200 ease-out active:scale-95 whitespace-nowrap disabled:opacity-40 ${
@@ -1292,7 +1304,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                   }`}
                 >
                   {tab.label}
-                  {tab.id !== 'matting' && !hasMaxQuality && <span className="ml-0.5 hidden sm:inline text-[10px] text-slate-400 dark:text-slate-500">• Run</span>}
+                  {tab.id !== 'matting' && !hasMaxQuality && !hdLimitReached && <span className="ml-0.5 hidden sm:inline text-[10px] text-slate-400 dark:text-slate-500">• Run</span>}
                 </button>
               );
             })}
@@ -1302,14 +1314,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             {cutoutData && !hasMaxQuality && (
               <button
                 type="button"
-                disabled={isRunningMaxQuality || isProcessing}
+                data-testid="hd-run-btn"
+                disabled={isRunningMaxQuality || isProcessing || hdLimitReached}
                 onClick={onRunMaxQuality}
-                title="Run HD cutout (photo goes to a third-party cloud server)"
-                className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap disabled:opacity-50 transition-all duration-200 ease-out active:scale-95"
+                title={hdLimitReached ? HD_LIMIT_MESSAGE : 'Run HD cutout (photo goes to a third-party cloud server)'}
+                aria-label={hdLimitReached ? HD_LIMIT_MESSAGE : 'Run HD cutout'}
+                className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed transition-all duration-200 ease-out active:scale-95"
               >
                 <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                <span className="sm:hidden">{isRunningMaxQuality ? '...' : 'HD'}</span>
-                <span className="hidden sm:inline">{isRunningMaxQuality ? 'Running...' : 'Max Quality (HD)'}</span>
+                <span className="sm:hidden">{hdLimitReached ? 'HD limit' : isRunningMaxQuality ? '...' : 'HD'}</span>
+                <span className="hidden sm:inline">{hdLimitReached ? 'HD limit reached' : isRunningMaxQuality ? 'Running...' : 'Max Quality (HD)'}</span>
               </button>
             )}
 
@@ -1329,6 +1343,31 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Dismissible HD limit notice (shown when HD quota/rate limit is reached for this session) */}
+      {originalImage && hdLimitNoticeVisible && (
+        <div
+          role="status"
+          data-testid="hd-limit-banner"
+          className="shrink-0 px-2.5 sm:px-4 py-1.5 bg-amber-50 dark:bg-amber-950/70 border-b border-amber-200 dark:border-amber-800/80 flex items-center justify-between gap-2 text-[11px] sm:text-xs text-amber-900 dark:text-amber-100 animate-studio-fade"
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0 leading-snug">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>{HD_LIMIT_MESSAGE}</span>
+          </span>
+          {onDismissHdLimitNotice && (
+            <button
+              type="button"
+              data-testid="dismiss-hd-limit-btn"
+              onClick={onDismissHdLimitNotice}
+              aria-label="Dismiss HD limit message"
+              className="shrink-0 p-1 rounded-md text-amber-800 dark:text-amber-200 hover:bg-amber-200/60 dark:hover:bg-amber-900/60 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       )}
 
@@ -1365,13 +1404,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         data-testid="studio-preview-stage"
         data-view-zoom={viewZoom}
         onWheel={handleWheel}
-        className={`relative flex-1 min-h-[160px] md:min-h-[340px] lg:min-h-0 flex items-center justify-center overflow-hidden select-none bg-slate-200/70 dark:bg-slate-950 transition-colors duration-200 ${
+        className={`relative flex-1 min-h-0 flex items-center justify-center overflow-hidden select-none bg-slate-200/70 dark:bg-slate-950 transition-colors duration-200 ${
           originalImage ? 'touch-none' : ''
         } ${
           busyProcessing
             ? 'p-1 md:p-2'
-            : originalImage && activeStep && onStepChange && !hideMobileStepNav
-            ? 'px-1.5 pt-1.5 pb-[54px] md:p-3'
+            : floatingToolBarOpen
+            ? 'p-1.5 md:p-3 lg:pb-[64px]'
             : 'p-1.5 md:p-3'
         }`}
         style={{
@@ -1663,52 +1702,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                       </div>
                     </div>
 
-                    {/* Compact bottom status bar: spinner orb + single-line fade+slide phrase + Cancel when taking too long */}
-                    <div className="pointer-events-auto relative z-10 w-full max-w-[300px] mx-auto mb-14 md:mb-0 rounded-xl bg-slate-950/80 border border-white/15 backdrop-blur-md px-2.5 py-2 text-white shadow-xl">
-                      <div className="flex items-center gap-2">
-                        <div className="relative w-7 h-7 shrink-0 flex items-center justify-center">
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-0 rounded-full border-2 border-transparent border-t-cyan-300 border-r-blue-400 animate-studio-orb-spin"
-                          />
-                          <span className="relative text-[9px] font-bold tabular-nums text-cyan-100">
-                            {overlayState.percent !== null ? `${overlayState.percent}%` : <Sparkles className="w-3 h-3 text-cyan-300" />}
-                          </span>
-                        </div>
-
-                        <div className="min-w-0 flex-1 overflow-hidden">
-                          <p
-                            key={rotatingMessage}
-                            data-testid="processing-rotating-label"
-                            className="text-[11px] sm:text-xs font-semibold text-white whitespace-nowrap truncate animate-processing-msg"
-                          >
-                            {rotatingMessage}
-                          </p>
-                        </div>
-
-                        {onCancelProcessing && showCancelButton && (
-                          <button
-                            type="button"
-                            data-testid="cancel-processing-btn"
-                            onClick={onCancelProcessing}
-                            className="shrink-0 px-2 py-1 rounded-md bg-white/15 hover:bg-white/25 border border-white/25 text-[10px] font-semibold text-white inline-flex items-center gap-1 transition-colors active:scale-95"
-                          >
-                            <X className="w-3 h-3" />
-                            <span>Cancel</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Thin progress strip indicating active stage */}
-                      <div className="mt-1.5 h-1 w-full rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-cyan-400 via-blue-400 to-indigo-400 transition-all duration-300"
-                          style={{
-                            width: `${overlayState.percent ?? Math.min(92, Math.max(18, (overlayState.activeStepIndex + 1) * 24))}%`
-                          }}
-                        />
-                      </div>
-                    </div>
+                    {/* Hair outline + particles remain clipped inside the frame */}
+                    <div className="flex-1 min-h-0" />
                   </div>
                 )}
               </div>
@@ -1728,16 +1723,79 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Processing status box rendered outside overflow-hidden frame so full 2-line text is never clipped on narrow portraits */}
+            {(isProcessing || isRunningMaxQuality) && (
+              <div
+                data-testid="processing-status-box"
+                className="pointer-events-auto absolute left-1/2 bottom-2.5 md:bottom-3 z-20 rounded-xl bg-slate-950/92 border border-white/15 backdrop-blur-md px-3.5 py-2 text-white shadow-2xl"
+                style={{
+                  width: 'max(256px, 92%)',
+                  maxWidth: 'min(calc(100vw - 16px), 340px)',
+                  transform: `translateX(-50%) scale(${1 / viewZoom})`,
+                  transformOrigin: 'bottom center'
+                }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="relative w-7 h-7 shrink-0 flex items-center justify-center">
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-full border-2 border-transparent border-t-cyan-300 border-r-blue-400 animate-studio-orb-spin"
+                    />
+                    <span className="relative text-[9px] font-bold tabular-nums text-cyan-100">
+                      {overlayState.percent !== null ? `${overlayState.percent}%` : <Sparkles className="w-3 h-3 text-cyan-300" />}
+                    </span>
+                  </div>
+
+                  <p
+                    key={rotatingMessage}
+                    data-testid="processing-rotating-label"
+                    className="flex-1 min-w-0 text-[13px] sm:text-sm font-semibold leading-snug text-white text-center whitespace-normal break-words [text-wrap:balance] animate-processing-msg"
+                  >
+                    {rotatingMessage}
+                  </p>
+                </div>
+
+                {/* Progress strip (+ Cancel when taking longer) kept below text so the sentence stays within 2 lines at 320px */}
+                <div className="mt-2 flex items-center gap-2">
+                  <div className="flex-1 h-1 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-cyan-400 via-blue-400 to-indigo-400 transition-all duration-300"
+                      style={{
+                        width: `${overlayState.percent ?? Math.min(92, Math.max(18, (overlayState.activeStepIndex + 1) * 24))}%`
+                      }}
+                    />
+                  </div>
+                  {onCancelProcessing && showCancelButton && (
+                    <button
+                      type="button"
+                      data-testid="cancel-processing-btn"
+                      onClick={onCancelProcessing}
+                      className="shrink-0 px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-semibold text-white inline-flex items-center gap-1 transition-colors active:scale-95"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
         {cloudError && !isProcessing && !isRunningMaxQuality && (
-          <div className="absolute bottom-[68px] md:bottom-4 inset-x-4 max-w-[540px] mx-auto bg-red-50 dark:bg-red-950/90 border border-red-200 dark:border-red-900 rounded-xl p-4 shadow-lg text-left animate-studio-fade z-30">
+          <div className="absolute bottom-2.5 md:bottom-4 inset-x-3 md:inset-x-4 max-w-[540px] mx-auto bg-red-50 dark:bg-red-950/90 border border-red-200 dark:border-red-900 rounded-xl p-3 md:p-4 shadow-lg text-left animate-studio-fade z-30">
             <div className="flex items-start gap-3">
               <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-red-900 dark:text-red-100">Background removal failed</p>
-                <p className="text-xs text-red-700 dark:text-red-300 mt-1 break-words leading-relaxed">{sanitizeUserDisplayText(cloudError) || 'Could not process this photo. Please try again.'}</p>
+                <p className="text-sm font-semibold text-red-900 dark:text-red-100">
+                  {isQuotaOrRateLimitError(cloudError) ? 'HD limit reached' : 'Background removal failed'}
+                </p>
+                <p className="text-xs text-red-700 dark:text-red-300 mt-1 break-words leading-relaxed">
+                  {isQuotaOrRateLimitError(cloudError)
+                    ? HD_LIMIT_MESSAGE
+                    : sanitizeUserDisplayText(cloudError) || 'Could not process this photo. Please try again.'}
+                </p>
                 <button
                   type="button"
                   onClick={onRetryCloud}
@@ -1777,77 +1835,14 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           </div>
         )}
 
-        {/* Mobile-only floating Back / colourful Before-After / Next row (< 768px) */}
-        {originalImage && activeStep && onStepChange && !hideMobileStepNav && (() => {
-          const idx = STUDIO_STEP_ITEMS.findIndex((s) => s.id === activeStep);
-          if (idx === -1) return null;
-          const prevStep = idx > 0 ? STUDIO_STEP_ITEMS[idx - 1] : null;
-          const nextStep = idx < STUDIO_STEP_ITEMS.length - 1 ? STUDIO_STEP_ITEMS[idx + 1] : null;
-          const busy = isProcessing || isRunningMaxQuality;
-
-          return (
-            <div
-              data-testid="mobile-floating-step-nav"
-              className="md:hidden pointer-events-none absolute bottom-2.5 inset-x-2.5 z-20 flex items-center justify-between gap-1.5"
-            >
-              {prevStep ? (
-                <button
-                  type="button"
-                  data-testid="mobile-step-back-btn"
-                  onClick={() => onStepChange(prevStep.id)}
-                  aria-label={`Back to ${prevStep.label}`}
-                  className="pointer-events-auto h-9 px-2.5 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm shadow-md text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1 transition-colors active:scale-95 whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                  <span>Back</span>
-                </button>
-              ) : (
-                <span className="w-12 shrink-0" aria-hidden="true" />
-              )}
-
-              {onToggleSplitCompare && !busy && (
-                <button
-                  type="button"
-                  data-testid="mobile-before-after-btn"
-                  aria-pressed={splitCompareActive}
-                  onClick={onToggleSplitCompare}
-                  className={`pointer-events-auto h-9 px-2.5 min-[360px]:px-3 rounded-xl text-white text-[11px] min-[360px]:text-xs font-bold inline-flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap shrink-0 ${
-                    splitCompareActive ? 'before-after-colour-btn-active' : 'before-after-colour-btn'
-                  }`}
-                >
-                  <Columns2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{splitCompareActive ? 'Close' : 'Before / After'}</span>
-                </button>
-              )}
-
-              {nextStep ? (
-                <button
-                  type="button"
-                  data-testid="mobile-step-next-btn"
-                  disabled={busy}
-                  onClick={() => onStepChange(nextStep.id)}
-                  aria-label={`Next: ${nextStep.label}`}
-                  className={`pointer-events-auto min-h-[44px] h-11 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center gap-1 transition-colors active:scale-95 whitespace-nowrap shadow-lg disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none shrink-0 ${
-                    busy ? '' : 'mobile-next-glow'
-                  }`}
-                >
-                  <span>Next</span>
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                </button>
-              ) : (
-                <span className="w-12 shrink-0" aria-hidden="true" />
-              )}
-            </div>
-          );
-        })()}
       </div>
 
-      {/* Bottom canvas viewport bar: single non-wrapping compact row on mobile so preview stays >=60% height */}
-      <div className={`shrink-0 px-2 sm:px-4 py-1 md:py-2 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex-nowrap md:flex-wrap overflow-x-auto no-scrollbar items-center justify-between gap-1.5 sm:gap-2 transition-colors duration-200 ${compactEditingChrome ? 'hidden lg:flex' : 'flex'}`}>
-        <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-medium min-w-0 shrink-0">
+      {/* Bottom canvas viewport bar: single compact row on mobile so preview stays generous */}
+      <div className={`shrink-0 px-1.5 sm:px-4 py-1 md:py-2 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex-nowrap md:flex-wrap overflow-x-auto no-scrollbar items-center justify-between gap-1 sm:gap-2 transition-colors duration-200 ${compactEditingChrome ? 'hidden lg:flex' : 'flex'}`}>
+        <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-medium min-w-0 shrink-0">
           <span
             data-testid="studio-engine-badge"
-            className={`inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md border whitespace-nowrap truncate max-w-[116px] sm:max-w-none transition-colors duration-200 ${
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 sm:px-2.5 sm:py-1 rounded-md border whitespace-nowrap truncate max-w-[82px] sm:max-w-none transition-colors duration-200 ${
               badgeState.tone === 'fallback'
                 ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/80 dark:border-amber-800'
                 : badgeState.tone === 'success'
@@ -1879,7 +1874,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               data-testid="canvas-photo-report-btn"
               onClick={onOpenPhotoReport}
               title="Open full Photo Report"
-              className={`px-2.5 py-1 rounded-md border font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`px-1.5 py-0.5 sm:px-2.5 sm:py-1 rounded-md border font-semibold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors ${
                 photoReportHasFail
                   ? 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800 hover:bg-red-100 dark:hover:bg-red-950/70'
                   : photoReportScore >= 88
@@ -1887,7 +1882,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                   : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-950/70'
               }`}
             >
-              <span>Report</span>
+              <span className="hidden sm:inline">Report</span>
               <span className="font-mono tabular-nums">{photoReportScore}/100</span>
             </button>
           )}
@@ -1897,7 +1892,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               type="button"
               onClick={() => setDiagnosticsOpen((v) => !v)}
               title="Toggle cutout details and mask download"
-              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 whitespace-nowrap transition-all duration-200 ease-out active:scale-95"
+              className="px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 inline-flex items-center gap-0.5 sm:gap-1 whitespace-nowrap transition-all duration-200 ease-out active:scale-95"
             >
               Details
               {diagnosticsOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
@@ -1913,11 +1908,11 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                 aria-label="Zoom out preview"
                 title="Zoom out"
                 onClick={() => setViewZoom((z) => Math.max(ZOOM_MIN, Number((z > 2 ? z - 0.5 : z - 0.25).toFixed(2))))}
-                className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
+                className="p-1 sm:p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
               >
-                <Minus className="w-3.5 h-3.5" />
+                <Minus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               </button>
-              <span className="px-2 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-200 min-w-[46px] text-center">
+              <span className="px-1 sm:px-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-200 min-w-[36px] sm:min-w-[46px] text-center">
                 {Math.round(viewZoom * 100)}%
               </span>
               <button
@@ -1925,9 +1920,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                 aria-label="Zoom in preview"
                 title="Zoom in"
                 onClick={() => setViewZoom((z) => Math.min(ZOOM_MAX, Number((z >= 2 ? z + 1 : z + 0.5).toFixed(2))))}
-                className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
+                className="p-1 sm:p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               </button>
             </div>
 
@@ -1935,7 +1930,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               type="button"
               onClick={handleFitToScreen}
               title="Fit photo to screen"
-              className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              className="p-1 sm:px-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
             >
               <Scan className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Fit</span>
@@ -1946,7 +1941,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               onClick={handleToggleFullscreen}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
               title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen studio'}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+              className="p-1 sm:p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>

@@ -1,6 +1,14 @@
 import { Client } from '@gradio/client';
 import type { CutoutData, CutoutDebugInfo, StudioProgress } from '../types';
 import { computeHairRegionMask, countSoftAlphaPixels } from '../utils/maskProcessing';
+import {
+  computeConstrainedDimensions,
+  getInferenceMaxSide,
+  getOutputMaxSide,
+  releaseCanvas,
+  scheduleIdleTask,
+  yieldNextFrame
+} from '../utils/mobilePerf';
 
 const BIREFNET_SPACE = 'ZhengPeng7/BiRefNet_demo';
 const MATTING_HR_WEIGHTS = ['BiRefNet_HR-matting', 'BiRefNet-matting', 'BiRefNet-portrait'];
@@ -120,53 +128,223 @@ function loadBlobAsImage(blob: Blob): Promise<HTMLImageElement> {
   });
 }
 
-/** Check transparency at FULL native image resolution (never downscale!). */
+/** Check transparency at FULL native image resolution and release temp canvas immediately. */
 function hasAnyTransparentPixel(img: HTMLImageElement): boolean {
   const w = img.naturalWidth || img.width;
   const h = img.naturalHeight || img.height;
   if (!w || !h) return false;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return false;
-  ctx.drawImage(img, 0, 0, w, h);
-  const px = ctx.getImageData(0, 0, w, h).data;
-  for (let i = 3; i < px.length; i += 4) {
-    if (px[i] < 250) return true;
+  try {
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.drawImage(img, 0, 0, w, h);
+    const px = ctx.getImageData(0, 0, w, h).data;
+    for (let i = 3; i < px.length; i += 4) {
+      if (px[i] < 250) return true;
+    }
+    return false;
+  } finally {
+    releaseCanvas(canvas);
   }
-  return false;
 }
 
 function extractImagePixels(img: HTMLImageElement, targetW: number, targetH: number): Uint8ClampedArray {
   const canvas = document.createElement('canvas');
-  canvas.width = targetW;
-  canvas.height = targetH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context is unavailable.');
-  ctx.drawImage(img, 0, 0, targetW, targetH);
-  return ctx.getImageData(0, 0, targetW, targetH).data;
+  try {
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context is unavailable.');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    return ctx.getImageData(0, 0, targetW, targetH).data;
+  } finally {
+    releaseCanvas(canvas);
+  }
+}
+
+/**
+ * Downscale oversized images before AI inference only, keeping aspect ratio intact
+ * and immediately freeing the temporary canvas.
+ */
+async function resizeImageForInference(
+  img: HTMLImageElement,
+  originalFile: File | Blob,
+  maxSide: number
+): Promise<{ blob: Blob; width: number; height: number; wasDownscaled: boolean }> {
+  const origW = img.naturalWidth || img.width;
+  const origH = img.naturalHeight || img.height;
+  const fallbackBlob =
+    originalFile.type && originalFile.type.startsWith('image/')
+      ? originalFile
+      : new Blob([originalFile], { type: 'image/png' });
+
+  const target = computeConstrainedDimensions(origW, origH, maxSide);
+  if (!target.scaled) {
+    return { blob: fallbackBlob, width: origW, height: origH, wasDownscaled: false };
+  }
+
+  const canvas = document.createElement('canvas');
+  try {
+    canvas.width = target.width;
+    canvas.height = target.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { blob: fallbackBlob, width: origW, height: origH, wasDownscaled: false };
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, target.width, target.height);
+
+    const outMime = fallbackBlob.type === 'image/png' ? 'image/png' : 'image/jpeg';
+    const quality = outMime === 'image/jpeg' ? 0.92 : undefined;
+    const resizedBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), outMime, quality)
+    );
+    if (!resizedBlob) {
+      return { blob: fallbackBlob, width: origW, height: origH, wasDownscaled: false };
+    }
+    return {
+      blob: resizedBlob,
+      width: target.width,
+      height: target.height,
+      wasDownscaled: true
+    };
+  } finally {
+    releaseCanvas(canvas);
+  }
 }
 
 /** Losslessly encode an alpha array as a grayscale RGBA PNG Blob (never JPEG, never resized). */
 async function encodeAlphaAsLosslessPng(alpha: Uint8Array, width: number, height: number): Promise<Blob | null> {
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  const imgData = ctx.createImageData(width, height);
-  const d = imgData.data;
-  for (let i = 0; i < width * height; i++) {
-    const a = alpha[i];
-    const p = i * 4;
-    d[p] = a;
-    d[p + 1] = a;
-    d[p + 2] = a;
-    d[p + 3] = 255;
+  try {
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const imgData = ctx.createImageData(width, height);
+    const d = imgData.data;
+    for (let i = 0; i < width * height; i++) {
+      const a = alpha[i];
+      const p = i * 4;
+      d[p] = a;
+      d[p + 1] = a;
+      d[p + 2] = a;
+      d[p + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+  } finally {
+    releaseCanvas(canvas);
   }
-  ctx.putImageData(imgData, 0, 0);
-  return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+}
+
+type CloudClient = Awaited<ReturnType<typeof Client.connect>>;
+type CloudSession = { client: CloudClient; api: Awaited<ReturnType<CloudClient['view_api']>> };
+type LocalBackend = { deviceUsed: 'webgpu' | 'wasm'; dtypeUsed: 'fp16' | 'fp32' };
+type LocalModelBundle = {
+  model: (inputs: Record<string, unknown>) => Promise<Record<string, { data: ArrayLike<number> }>>;
+  transformers: typeof import('@huggingface/transformers');
+  deviceUsed: 'webgpu' | 'wasm';
+  dtypeUsed: 'fp16' | 'fp32';
+};
+
+// Module-level singletons: initialized once per visit and reused across uploads/re-runs.
+let cachedCloudSessionPromise: Promise<CloudSession> | null = null;
+let cachedPreferredBackendPromise: Promise<LocalBackend> | null = null;
+let cachedLocalModelPromise: Promise<LocalModelBundle> | null = null;
+let prewarmScheduled = false;
+
+async function getCloudSession(): Promise<CloudSession> {
+  if (!cachedCloudSessionPromise) {
+    cachedCloudSessionPromise = (async () => {
+      const client = await withTimeout(Client.connect(BIREFNET_SPACE), 22000, BIREFNET_SPACE);
+      const api = await withTimeout(client.view_api(), 15000, `${BIREFNET_SPACE} API inspection`);
+      return { client, api };
+    })().catch((err) => {
+      cachedCloudSessionPromise = null;
+      throw err;
+    });
+  }
+  return cachedCloudSessionPromise;
+}
+
+async function detectPreferredBackend(): Promise<LocalBackend> {
+  if (!cachedPreferredBackendPromise) {
+    cachedPreferredBackendPromise = (async (): Promise<LocalBackend> => {
+      try {
+        const gpu =
+          typeof navigator !== 'undefined'
+            ? (navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu
+            : undefined;
+        if (gpu && typeof gpu.requestAdapter === 'function') {
+          const adapter = await withTimeout(gpu.requestAdapter(), 2500, 'WebGPU adapter probe');
+          if (adapter) {
+            return { deviceUsed: 'webgpu', dtypeUsed: 'fp16' };
+          }
+        }
+      } catch {
+        /* safely fall back to WASM without stalling or throwing */
+      }
+      return { deviceUsed: 'wasm', dtypeUsed: 'fp32' };
+    })();
+  }
+  return cachedPreferredBackendPromise;
+}
+
+async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle> {
+  if (!cachedLocalModelPromise) {
+    cachedLocalModelPromise = (async (): Promise<LocalModelBundle> => {
+      const transformers = await import('@huggingface/transformers');
+      const { AutoModel } = transformers;
+      const preferred = await detectPreferredBackend();
+
+      try {
+        const model = (await AutoModel.from_pretrained('camclo/birefnet-lite-512', {
+          device: preferred.deviceUsed,
+          dtype: preferred.dtypeUsed
+        } as Record<string, unknown>)) as unknown as LocalModelBundle['model'];
+        return { model, transformers, deviceUsed: preferred.deviceUsed, dtypeUsed: preferred.dtypeUsed };
+      } catch (err) {
+        if (preferred.deviceUsed === 'webgpu') {
+          // Safe automatic fallback to WASM if WebGPU backend fails to initialize on mobile
+          cachedPreferredBackendPromise = Promise.resolve({ deviceUsed: 'wasm', dtypeUsed: 'fp32' });
+          const model = (await AutoModel.from_pretrained('camclo/birefnet-lite-512', {
+            device: 'wasm',
+            dtype: 'fp32'
+          } as Record<string, unknown>)) as unknown as LocalModelBundle['model'];
+          return { model, transformers, deviceUsed: 'wasm', dtypeUsed: 'fp32' };
+        }
+        throw err;
+      }
+    })().catch((err) => {
+      cachedLocalModelPromise = null;
+      throw err;
+    });
+  }
+  return cachedLocalModelPromise!;
+}
+
+/**
+ * Quietly pre-warm the background removal session and backend capability check
+ * after initial UI paint using requestIdleCallback (with setTimeout fallback).
+ */
+export function prewarmBgRemoval(): () => void {
+  if (prewarmScheduled) return () => {};
+  prewarmScheduled = true;
+  return scheduleIdleTask(
+    () => {
+      void detectPreferredBackend();
+      void getCloudSession().catch(() => {
+        /* ignore offline/transient errors during idle pre-warm */
+      });
+    },
+    { idleTimeoutMs: 4000, fallbackDelayMs: 1500 }
+  );
 }
 
 function safeJsonStringify(value: unknown): string {
@@ -190,8 +368,7 @@ async function callBiRefNetSpace(
     detail: `Connecting to ${displayLabel}`
   });
 
-  const client = await withTimeout(Client.connect(BIREFNET_SPACE), 22000, BIREFNET_SPACE);
-  const api = await withTimeout(client.view_api(), 15000, `${BIREFNET_SPACE} API inspection`);
+  const { client, api } = await getCloudSession();
   const named = (api?.named_endpoints ?? {}) as Record<string, ApiEndpointMeta>;
   const entries = Object.entries(named);
 
@@ -257,7 +434,14 @@ async function callBiRefNetSpace(
     detail: `Space: ${BIREFNET_SPACE} • ${weightUsed} • ${resolutionEffective}`
   });
 
-  const prediction = await withTimeout(client.predict(endpointName, payload), timeoutMs, displayLabel);
+  let prediction;
+  try {
+    prediction = await withTimeout(client.predict(endpointName, payload), timeoutMs, displayLabel);
+  } catch (err) {
+    // Drop cached session if the remote socket/session failed so retries reconnect cleanly
+    cachedCloudSessionPromise = null;
+    throw err;
+  }
   console.log('[BiRefNet Debug] Full server response:', prediction);
 
   const rawResponseJson = safeJsonStringify(prediction);
@@ -326,101 +510,104 @@ async function runLocalBiRefNet512Fallback(
     detail: 'camclo/birefnet-lite-512 (local 512×512)'
   });
 
-  const transformers = await import('@huggingface/transformers');
-  const { AutoModel } = transformers;
-  let hasWebGpu = false;
-  try {
-    hasWebGpu =
-      typeof navigator !== 'undefined' &&
-      'gpu' in navigator &&
-      Boolean(await (navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu?.requestAdapter());
-  } catch {
-    hasWebGpu = false;
-  }
-
-  const deviceUsed = hasWebGpu ? 'webgpu' : 'wasm';
-  const dtypeUsed = hasWebGpu ? 'fp16' : 'fp32';
-
-  const model = await AutoModel.from_pretrained('camclo/birefnet-lite-512', {
-    device: deviceUsed,
-    dtype: dtypeUsed
-  } as Record<string, unknown>);
+  await yieldNextFrame();
+  const { model, transformers, deviceUsed, dtypeUsed } = await getOrLoadLocalSegmentationModel();
 
   const size = 512;
   const plane = size * size;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D unavailable.');
-
   const srcCanvas = document.createElement('canvas');
-  srcCanvas.width = width;
-  srcCanvas.height = height;
-  const sCtx = srcCanvas.getContext('2d');
-  if (!sCtx) throw new Error('Source canvas unavailable.');
-  sCtx.putImageData(new ImageData(new Uint8ClampedArray(origRgba), width, height), 0, 0);
-  ctx.drawImage(srcCanvas, 0, 0, size, size);
-
-  const img512 = ctx.getImageData(0, 0, size, size).data;
-  const mean = [0.485, 0.456, 0.406];
-  const std = [0.229, 0.224, 0.225];
-  const inputData = new Float32Array(3 * plane);
-  for (let i = 0; i < plane; i++) {
-    const p = i * 4;
-    inputData[i] = (img512[p] / 255 - mean[0]) / std[0];
-    inputData[plane + i] = (img512[p + 1] / 255 - mean[1]) / std[1];
-    inputData[plane * 2 + i] = (img512[p + 2] / 255 - mean[2]) / std[2];
-  }
-
-  const tensor = new transformers.Tensor('float32', inputData, [1, 3, size, size]);
-  const outputs = (await (model as (inputs: Record<string, unknown>) => Promise<Record<string, { data: ArrayLike<number> }>>)(
-    { input_image: tensor }
-  )) as Record<string, { data: ArrayLike<number> }>;
-
-  const raw = outputs[Object.keys(outputs)[0]]?.data;
-  if (!raw || raw.length < plane) throw new Error('BiRefNet 512 fallback returned empty output.');
-
-  let needsSig = false;
-  for (let i = 0; i < plane; i++) {
-    const v = Number(raw[i]);
-    if (v < -0.01 || v > 1.01) {
-      needsSig = true;
-      break;
-    }
-  }
-
   const maskCanvas = document.createElement('canvas');
-  maskCanvas.width = size;
-  maskCanvas.height = size;
-  const mCtx = maskCanvas.getContext('2d');
-  if (!mCtx) throw new Error('Mask canvas unavailable.');
-  const maskImg = mCtx.createImageData(size, size);
-  for (let i = 0; i < plane; i++) {
-    const v = Number(raw[i]);
-    const prob = needsSig ? 1 / (1 + Math.exp(-v)) : Math.max(0, Math.min(1, v));
-    const b = Math.round(prob * 255);
-    const p = i * 4;
-    maskImg.data[p] = b;
-    maskImg.data[p + 1] = b;
-    maskImg.data[p + 2] = b;
-    maskImg.data[p + 3] = 255;
-  }
-  mCtx.putImageData(maskImg, 0, 0);
-
   const fullCanvas = document.createElement('canvas');
-  fullCanvas.width = width;
-  fullCanvas.height = height;
-  const fCtx = fullCanvas.getContext('2d');
-  if (!fCtx) throw new Error('Upscale canvas unavailable.');
-  fCtx.imageSmoothingEnabled = true;
-  fCtx.imageSmoothingQuality = 'high';
-  fCtx.drawImage(maskCanvas, 0, 0, width, height);
-  const fullData = fCtx.getImageData(0, 0, width, height).data;
+  let tensor: { dispose?: () => void } | null = null;
 
-  const alpha = new Uint8Array(width * height);
-  for (let i = 0; i < width * height; i++) alpha[i] = fullData[i * 4];
-  return { alpha, deviceUsed, dtypeUsed };
+  try {
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D unavailable.');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    srcCanvas.width = width;
+    srcCanvas.height = height;
+    const sCtx = srcCanvas.getContext('2d');
+    if (!sCtx) throw new Error('Source canvas unavailable.');
+    sCtx.putImageData(new ImageData(new Uint8ClampedArray(origRgba), width, height), 0, 0);
+    ctx.drawImage(srcCanvas, 0, 0, size, size);
+    releaseCanvas(srcCanvas);
+
+    const img512 = ctx.getImageData(0, 0, size, size).data;
+    releaseCanvas(canvas);
+
+    const mean = [0.485, 0.456, 0.406];
+    const std = [0.229, 0.224, 0.225];
+    const inputData = new Float32Array(3 * plane);
+    for (let i = 0; i < plane; i++) {
+      const p = i * 4;
+      inputData[i] = (img512[p] / 255 - mean[0]) / std[0];
+      inputData[plane + i] = (img512[p + 1] / 255 - mean[1]) / std[1];
+      inputData[plane * 2 + i] = (img512[p + 2] / 255 - mean[2]) / std[2];
+    }
+
+    await yieldNextFrame();
+    const inputTensor = new transformers.Tensor('float32', inputData, [1, 3, size, size]);
+    tensor = inputTensor as unknown as { dispose?: () => void };
+    const outputs = await model({ input_image: inputTensor });
+
+    const raw = outputs[Object.keys(outputs)[0]]?.data;
+    if (!raw || raw.length < plane) throw new Error('BiRefNet 512 fallback returned empty output.');
+
+    let needsSig = false;
+    for (let i = 0; i < plane; i++) {
+      const v = Number(raw[i]);
+      if (v < -0.01 || v > 1.01) {
+        needsSig = true;
+        break;
+      }
+    }
+
+    maskCanvas.width = size;
+    maskCanvas.height = size;
+    const mCtx = maskCanvas.getContext('2d');
+    if (!mCtx) throw new Error('Mask canvas unavailable.');
+    const maskImg = mCtx.createImageData(size, size);
+    for (let i = 0; i < plane; i++) {
+      const v = Number(raw[i]);
+      const prob = needsSig ? 1 / (1 + Math.exp(-v)) : Math.max(0, Math.min(1, v));
+      const b = Math.round(prob * 255);
+      const p = i * 4;
+      maskImg.data[p] = b;
+      maskImg.data[p + 1] = b;
+      maskImg.data[p + 2] = b;
+      maskImg.data[p + 3] = 255;
+    }
+    mCtx.putImageData(maskImg, 0, 0);
+
+    fullCanvas.width = width;
+    fullCanvas.height = height;
+    const fCtx = fullCanvas.getContext('2d');
+    if (!fCtx) throw new Error('Upscale canvas unavailable.');
+    fCtx.imageSmoothingEnabled = true;
+    fCtx.imageSmoothingQuality = 'high';
+    fCtx.drawImage(maskCanvas, 0, 0, width, height);
+    releaseCanvas(maskCanvas);
+    const fullData = fCtx.getImageData(0, 0, width, height).data;
+
+    const alpha = new Uint8Array(width * height);
+    for (let i = 0; i < width * height; i++) alpha[i] = fullData[i * 4];
+    return { alpha, deviceUsed, dtypeUsed };
+  } finally {
+    try {
+      tensor?.dispose?.();
+    } catch {
+      /* ignore tensor dispose errors */
+    }
+    releaseCanvas(srcCanvas);
+    releaseCanvas(canvas);
+    releaseCanvas(maskCanvas);
+    releaseCanvas(fullCanvas);
+  }
 }
 
 export async function runMattingHR(
@@ -428,15 +615,21 @@ export async function runMattingHR(
   exifFixedImage: HTMLImageElement,
   onStage?: (progress: StudioProgress) => void
 ): Promise<CutoutData> {
-  const width = exifFixedImage.naturalWidth || exifFixedImage.width;
-  const height = exifFixedImage.naturalHeight || exifFixedImage.height;
-  if (!width || !height) throw new Error('Invalid image dimensions.');
+  const origW = exifFixedImage.naturalWidth || exifFixedImage.width;
+  const origH = exifFixedImage.naturalHeight || exifFixedImage.height;
+  if (!origW || !origH) throw new Error('Invalid image dimensions.');
+
+  await yieldNextFrame();
+
+  // Cap output resolution at 1600px max side on mobile while keeping full resolution on desktop.
+  const outputDims = computeConstrainedDimensions(origW, origH, getOutputMaxSide());
+  const width = outputDims.width;
+  const height = outputDims.height;
 
   const origRgba = extractImagePixels(exifFixedImage, width, height);
-  const uploadBlob =
-    originalFile.type && originalFile.type.startsWith('image/')
-      ? originalFile
-      : new Blob([originalFile], { type: 'image/png' });
+  const inferenceMaxSide = getInferenceMaxSide();
+  const prepared = await resizeImageForInference(exifFixedImage, originalFile, inferenceMaxSide);
+  const uploadBlob = prepared.blob;
   const fileName = originalFile instanceof File ? originalFile.name : '(Camera/Clipboard Blob)';
 
   const start = performance.now();
@@ -460,7 +653,7 @@ export async function runMattingHR(
     const returnedW = cutoutImg.naturalWidth || cutoutImg.width;
     const returnedH = cutoutImg.naturalHeight || cutoutImg.height;
     const resizedToMatchInput = returnedW !== width || returnedH !== height;
-    const dimensionMismatchWarning = resizedToMatchInput
+    const dimensionMismatchWarning = resizedToMatchInput && !prepared.wasDownscaled && !outputDims.scaled
       ? `Server returned ${returnedW}×${returnedH} but uploaded photo is ${width}×${height} (check EXIF rotation or Space resize).`
       : null;
 
@@ -468,9 +661,13 @@ export async function runMattingHR(
       console.warn('[BiRefNet Debug]', dimensionMismatchWarning);
     }
 
-    // Preserve exact RGBA returned by BiRefNet_demo (contains its own FB_blur_fusion foreground decontamination!)
-    const modelCutoutRgba = extractImagePixels(cutoutImg, width, height);
-    const mattingAlpha = extractAlphaBytesFromCutoutRgba(modelCutoutRgba, width * height);
+    // Scale the returned cutout alpha cleanly to working preview dimensions.
+    // Only reuse server RGB when neither input nor output was scaled; otherwise
+    // keep null so compositing masks the crisp, untouched original uploaded pixels.
+    const serverCutoutRgba = extractImagePixels(cutoutImg, width, height);
+    const mattingAlpha = extractAlphaBytesFromCutoutRgba(serverCutoutRgba, width * height);
+    const useServerDecontaminatedRgb = !prepared.wasDownscaled && !outputDims.scaled && !resizedToMatchInput;
+    const modelCutoutRgba = useServerDecontaminatedRgb ? serverCutoutRgba : null;
     const hairRegionMask = computeHairRegionMask(mattingAlpha, width, height);
     const counts = countSoftAlphaPixels(mattingAlpha, hairRegionMask, width, height);
 
@@ -486,9 +683,9 @@ export async function runMattingHR(
         name: fileName,
         type: uploadBlob.type || 'unknown',
         sizeBytes: uploadBlob.size,
-        width,
-        height,
-        sentUnmodifiedOriginal: true
+        width: prepared.width,
+        height: prepared.height,
+        sentUnmodifiedOriginal: !prepared.wasDownscaled
       },
       returnedImage: {
         url: cloudRes.chosenUrl,
@@ -505,7 +702,7 @@ export async function runMattingHR(
       hairSoftAlphaCount: counts.hairSoftAlphaCount,
       hairRegionPixels: counts.hairRegionPixels,
       fullSoftAlphaCount: counts.fullSoftAlphaCount,
-      usedModelDecontaminatedRgb: true,
+      usedModelDecontaminatedRgb: useServerDecontaminatedRgb,
       dimensionMismatchWarning
     };
 
@@ -613,12 +810,17 @@ export async function runGeneralHD(
   originalFile: File | Blob,
   width: number,
   height: number,
-  onStage?: (progress: StudioProgress) => void
+  onStage?: (progress: StudioProgress) => void,
+  exifFixedImage?: HTMLImageElement | null
 ): Promise<{ generalAlpha: Uint8Array; engineLabel: string; generalDebug: string }> {
-  const uploadBlob =
-    originalFile.type && originalFile.type.startsWith('image/')
-      ? originalFile
-      : new Blob([originalFile], { type: 'image/png' });
+  await yieldNextFrame();
+
+  const inferenceMaxSide = getInferenceMaxSide();
+  const uploadBlob = exifFixedImage
+    ? (await resizeImageForInference(exifFixedImage, originalFile, inferenceMaxSide)).blob
+    : originalFile.type && originalFile.type.startsWith('image/')
+    ? originalFile
+    : new Blob([originalFile], { type: 'image/png' });
 
   const cloudRes = await callBiRefNetSpace(
     uploadBlob,

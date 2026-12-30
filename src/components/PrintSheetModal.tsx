@@ -844,7 +844,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
       );
       const a = document.createElement('a');
       a.href = format === 'png' ? cal.toDataURL('image/png') : cal.toDataURL('image/jpeg', 0.96);
-      a.download = `print-calibration-50mm-${paper.id}-${paper.orientation}.${format}`;
+      a.download = `cropzilly-calibration-50mm-${paper.id}-${paper.orientation}.${format}`;
       a.click();
       return;
     }
@@ -859,7 +859,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
     );
     const a = document.createElement('a');
     a.href = format === 'png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.96);
-    a.download = `print-studio-${paper.id}-${paper.orientation}-p${activePageIndex + 1}of${pages.length}.${format}`;
+    a.download = `cropzilly-print-${paper.id}-${paper.orientation}-p${activePageIndex + 1}of${pages.length}.${format}`;
     a.click();
   };
 
@@ -920,7 +920,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
     }
 
     const totalPdfPages = (exportHasPhotos ? pages.length : 0) + (includeCalibrationPage ? 1 : 0);
-    pdf.save(`print-studio-${paper.id}-${autoLayout.orientation}-${totalPdfPages}p.pdf`);
+    pdf.save(`cropzilly-print-${paper.id}-${autoLayout.orientation}-${totalPdfPages}p.pdf`);
   };
 
   const handleZoomStep = (delta: number) => {

@@ -239,6 +239,8 @@ interface StudioControlsProps {
   onOpenTemplates?: () => void;
   onResetTemplateLook?: () => void;
   onToggleTemplateBeforeAfter?: () => void;
+  onOpenManualTool?: (tool: 'erase' | 'restore' | 'pen') => void;
+  mobileInline?: boolean;
 }
 
 export const StudioControls: React.FC<StudioControlsProps> = ({
@@ -354,7 +356,9 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
   templateBeforeAfter = false,
   onOpenTemplates,
   onResetTemplateLook,
-  onToggleTemplateBeforeAfter
+  onToggleTemplateBeforeAfter,
+  onOpenManualTool,
+  mobileInline = false
 }) => {
   const isUsPage = countryPage?.id === 'us-visa';
   const isUkPage = countryPage?.id === 'uk-visa';
@@ -385,9 +389,9 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
   const header = STEP_TITLES[activeStep];
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-white dark:bg-slate-900 transition-colors">
+    <div className={`flex flex-col bg-white dark:bg-slate-900 transition-colors ${mobileInline ? 'w-full min-h-full' : 'h-full min-h-0'}`}>
       {/* Step header */}
-      <div className="shrink-0 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+      <div className={`shrink-0 border-b border-slate-200 dark:border-slate-800 ${mobileInline ? 'px-3 py-2' : 'px-4 py-3'}`}>
         <h2 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">{header.title}</h2>
         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{header.subtitle}</p>
       </div>
@@ -682,7 +686,7 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
       )}
 
       {/* Scrollable active step content */}
-      <div key={activeStep} className="flex-1 min-h-0 overflow-y-auto studio-scroll divide-y divide-slate-100 dark:divide-slate-800 animate-studio-fade">
+      <div key={activeStep} className={`divide-y divide-slate-100 dark:divide-slate-800 animate-studio-fade ${mobileInline ? '' : 'flex-1 min-h-0 overflow-y-auto studio-scroll'}`}>
         {activeStep === 'upload' && (
           <section className="p-4 space-y-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-3">
@@ -1542,6 +1546,10 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
                     type="button"
                     disabled={disabled}
                     onClick={() => {
+                      if (onOpenManualTool) {
+                        onOpenManualTool('erase');
+                        return;
+                      }
                       onHairBrushSettingsChange({ ...hairBrushSettings, mode: 'erase-gap' });
                       onToolModeChange(toolMode === 'hair-brush' && hairBrushSettings.mode === 'erase-gap' ? 'frame' : 'hair-brush');
                     }}
@@ -1557,6 +1565,10 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
                     type="button"
                     disabled={disabled}
                     onClick={() => {
+                      if (onOpenManualTool) {
+                        onOpenManualTool('restore');
+                        return;
+                      }
                       onHairBrushSettingsChange({ ...hairBrushSettings, mode: 'restore-strand' });
                       onToolModeChange(toolMode === 'hair-brush' && hairBrushSettings.mode === 'restore-strand' ? 'frame' : 'hair-brush');
                     }}
@@ -1919,21 +1931,30 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <button type="button" disabled={cropOrExportDisabled} onClick={() => onDownloadSingle('high_png')} className="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40">
-                      <Download className="w-3.5 h-3.5" /> High-Res PNG
+                  <div className="flex items-stretch gap-2">
+                    <button type="button" disabled={cropOrExportDisabled} onClick={() => onDownloadSingle('high_png')} className="flex-1 min-w-0 py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40">
+                      <Download className="w-3.5 h-3.5 shrink-0" /> High-Res PNG
                     </button>
-                    <button type="button" disabled={cropOrExportDisabled} onClick={onDownloadSinglePdf} className="py-2.5 px-3 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40">
-                      <FileText className="w-3.5 h-3.5" /> Single PDF
-                    </button>
+                    {(estimatedFileInfo?.width ?? targetWidth) > 0 && (estimatedFileInfo?.height ?? targetHeight) > 0 && (
+                      <span
+                        data-testid="download-output-px"
+                        className="shrink-0 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-[11px] font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap flex items-center justify-center"
+                        title="Output dimensions in pixels"
+                      >
+                        {estimatedFileInfo?.width ?? targetWidth} × {estimatedFileInfo?.height ?? targetHeight} px
+                      </span>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button type="button" disabled={cropOrExportDisabled} onClick={() => onDownloadSingle('std_jpg')} className="py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors">
-                      <Download className="w-3.5 h-3.5" /> Standard JPG
+                  <div className="grid grid-cols-3 gap-2">
+                    <button type="button" disabled={cropOrExportDisabled} onClick={onDownloadSinglePdf} className="py-2 px-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-40 whitespace-nowrap">
+                      <FileText className="w-3.5 h-3.5 shrink-0" /> PDF
                     </button>
-                    <button type="button" disabled={cropOrExportDisabled} onClick={() => onDownloadSingle(downloadPreset === 'custom_kb' ? 'custom_kb' : 'under_50kb')} className="py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors">
-                      <Download className="w-3.5 h-3.5" /> {downloadPreset === 'custom_kb' ? `JPG (< ${customTargetKb} KB)` : 'JPG (< 50 KB)'}
+                    <button type="button" disabled={cropOrExportDisabled} onClick={() => onDownloadSingle('std_jpg')} className="py-2 px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1 disabled:opacity-40 transition-colors whitespace-nowrap">
+                      <Download className="w-3.5 h-3.5 shrink-0" /> JPG
+                    </button>
+                    <button type="button" disabled={cropOrExportDisabled} onClick={() => onDownloadSingle(downloadPreset === 'custom_kb' ? 'custom_kb' : 'under_50kb')} className="py-2 px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1 disabled:opacity-40 transition-colors whitespace-nowrap">
+                      <Download className="w-3.5 h-3.5 shrink-0" /> {downloadPreset === 'custom_kb' ? `<${customTargetKb}KB` : '<50KB'}
                     </button>
                   </div>
                 </div>
@@ -2216,32 +2237,34 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
         )}
       </div>
 
-      {/* Prev / Next Step footer */}
-      <div className="shrink-0 px-3 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          disabled={!prevStep}
-          onClick={() => prevStep && onStepChange(prevStep)}
-          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back
-        </button>
+      {/* Prev / Next Step footer (hidden in mobileInline since single row sits between photo and settings) */}
+      {!mobileInline && (
+        <div className="shrink-0 px-3 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={!prevStep}
+            onClick={() => prevStep && onStepChange(prevStep)}
+            className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
 
-        <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
-          {stepIdx + 1} / {STEP_ORDER.length}
-        </span>
+          <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
+            {stepIdx + 1} / {STEP_ORDER.length}
+          </span>
 
-        <button
-          type="button"
-          disabled={!nextStep}
-          onClick={() => nextStep && onStepChange(nextStep)}
-          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-        >
-          Next
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
+          <button
+            type="button"
+            disabled={!nextStep}
+            onClick={() => nextStep && onStepChange(nextStep)}
+            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+          >
+            Next
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

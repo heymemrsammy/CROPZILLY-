@@ -1,6 +1,8 @@
 import React from 'react';
-import { PRINTABLE_STANDARD_SIZES } from '../utils/photoSizes';
 import { Camera, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { SizeReferenceTable } from './SizeReferenceTable';
+import { StudioPreviewShowcase } from './StudioPreviewShowcase';
+import { PortalBentoStrip } from './PortalBentoStrip';
 
 export const ContentSection: React.FC = () => {
   return (
@@ -10,7 +12,7 @@ export const ContentSection: React.FC = () => {
     >
       <div className="text-center max-w-3xl mx-auto">
         <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-          How to Change Stamp Size Photo Background
+          How Cropzilly Prepares Your Photo
         </h2>
         <p className="text-slate-600 dark:text-slate-400 mt-2.5 text-sm sm:text-base">
           Three simple steps to get a studio-grade stamp or passport photo ready for online portals or printing.
@@ -49,39 +51,14 @@ export const ContentSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Size Reference Table */}
-      <div
-        id="sizes"
-        className="bg-white dark:bg-slate-900 rounded-2xl p-6 sm:p-8 shadow-xs border border-slate-200 dark:border-slate-800 max-w-4xl mx-auto"
-      >
-        <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight text-center mb-6">
-          Standard ID Photo Size Reference (300 DPI)
-        </h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">
-                <th className="py-3 px-4">Preset</th>
-                <th className="py-3 px-4">Physical Size</th>
-                <th className="py-3 px-4">Pixels (300 DPI)</th>
-                <th className="py-3 px-4">Common Use</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm text-slate-700 dark:text-slate-300">
-              {PRINTABLE_STANDARD_SIZES.map((size) => (
-                <tr key={size.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
-                  <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">{size.name}</td>
-                  <td className="py-3.5 px-4 font-mono tabular-nums">{size.dimensionsLabel}</td>
-                  <td className="py-3.5 px-4 font-mono tabular-nums font-semibold text-blue-600 dark:text-blue-400">
-                    {size.widthPx} × {size.heightPx} px
-                  </td>
-                  <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">{size.description}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {/* Interactive AI Studio Preview Showcase */}
+      <StudioPreviewShowcase />
+
+      {/* Advanced Interactive 300 DPI Size Reference Table */}
+      <SizeReferenceTable />
+
+      {/* Portal & Exam Ready Bento Strip */}
+      <PortalBentoStrip />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl mx-auto">
         <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 sm:p-7 border border-slate-200 dark:border-slate-800 space-y-4">

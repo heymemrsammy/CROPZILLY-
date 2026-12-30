@@ -16,22 +16,22 @@ import {
   countSoftAlphaPixels
 } from './maskProcessing.ts';
 
-test('all post-processing defaults are OFF by default', () => {
+test('edge cleanup defaults are -3.0 while other post-processing defaults stay OFF', () => {
   assert.deepEqual(DEFAULT_HAIR_SETTINGS, {
-    edgeCleanupPx: 0,
+    edgeCleanupPx: -3.0,
     edgeSoftnessPx: 0,
     gapCleaner: 0,
     fineStrands: 0,
     colorSpillRemoval: 0
   });
   assert.deepEqual(DEFAULT_BODY_SETTINGS, {
-    cleanupPx: 0,
+    cleanupPx: -3.0,
     softnessPx: 0,
     spillFix: false
   });
 });
 
-test('buildStudioCutoutRgba passes raw alpha and RGB through bit-for-bit when defaults are OFF', () => {
+test('buildStudioCutoutRgba passes raw alpha and RGB through bit-for-bit when controls are 0/OFF', () => {
   const w = 4;
   const h = 4;
   const rgba = new Uint8ClampedArray(w * h * 4);
@@ -44,9 +44,38 @@ test('buildStudioCutoutRgba passes raw alpha and RGB through bit-for-bit when de
     rgba[i * 4 + 3] = alpha[i];
   }
   const hairMask = computeHairRegionMask(alpha, w, h);
-  const out = buildStudioCutoutRgba(rgba, alpha, hairMask, null, w, h, DEFAULT_HAIR_SETTINGS, DEFAULT_BODY_SETTINGS);
+  const out = buildStudioCutoutRgba(
+    rgba,
+    alpha,
+    hairMask,
+    null,
+    w,
+    h,
+    { ...DEFAULT_HAIR_SETTINGS, edgeCleanupPx: 0 },
+    { ...DEFAULT_BODY_SETTINGS, cleanupPx: 0 }
+  );
   assert.deepEqual(out.refinedAlpha, alpha);
   assert.deepEqual(out.rgba, rgba);
+});
+
+test('buildStudioCutoutRgba automatically applies -3.0 default edge cleanup to cutout alpha', () => {
+  const w = 15;
+  const h = 15;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  const alpha = new Uint8Array(w * h);
+  for (let y = 3; y <= 11; y++) {
+    for (let x = 3; x <= 11; x++) {
+      const i = y * w + x;
+      alpha[i] = 255;
+      rgba[i * 4 + 3] = 255;
+    }
+  }
+  const hairMask = computeHairRegionMask(alpha, w, h);
+  const out = buildStudioCutoutRgba(rgba, alpha, hairMask, null, w, h, DEFAULT_HAIR_SETTINGS, DEFAULT_BODY_SETTINGS);
+  // Outer edge pixels of the square must be eroded to 0 while the center remains opaque
+  assert.equal(out.refinedAlpha[3 * w + 7], 0);
+  assert.equal(out.refinedAlpha[7 * w + 3], 0);
+  assert.equal(out.refinedAlpha[7 * w + 7], 255);
 });
 
 test('countSoftAlphaPixels counts pixels strictly between 10 and 245 around hair', () => {

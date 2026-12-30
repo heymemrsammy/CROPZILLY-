@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import type { BgColorType, CropTransform, DownloadPreset, PrintSheetOptions } from '../types';
 import { computeCropSourceRect, computePrintSheetLayout } from './maskProcessing';
+import { HIGH_QUALITY_LOSSY_EXPORT, releaseCanvas, resolveExportQuality } from './mobilePerf';
 import {
   applyPhotoAdjustmentsToRgba,
   computeNameStripHeight,
@@ -57,17 +58,25 @@ export async function loadImageWithExifFix(file: File | Blob): Promise<HTMLImage
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
     const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas context unavailable');
-    ctx.drawImage(bitmap, 0, 0);
+    let dataUrl = '';
+    try {
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas context unavailable');
+      ctx.drawImage(bitmap, 0, 0);
+      dataUrl = canvas.toDataURL('image/png');
+    } finally {
+      bitmap.close?.();
+      canvas.width = 0;
+      canvas.height = 0;
+    }
 
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
       img.onerror = reject;
-      img.src = canvas.toDataURL('image/png');
+      img.src = dataUrl;
     });
   } catch {
     return new Promise((resolve, reject) => {
@@ -172,6 +181,67 @@ export function drawBorderAndStrip(
   }
 
   return out;
+}
+
+/**
+ * Composite the smooth refined alpha mask onto the untouched, full-resolution
+ * original uploaded image (`naturalWidth × naturalHeight`).
+ * Upscaling only the alpha mask with high-quality smoothing preserves crisp
+ * original face, eye, skin, and clothing pixels while keeping mobile inference fast.
+ */
+export function buildFullResCutoutCanvas(
+  originalImage: HTMLImageElement,
+  refinedAlpha: Uint8Array | Uint8ClampedArray,
+  maskWidth: number,
+  maskHeight: number
+): HTMLCanvasElement {
+  const fullW = Math.max(1, originalImage.naturalWidth || originalImage.width);
+  const fullH = Math.max(1, originalImage.naturalHeight || originalImage.height);
+  const safeMaskW = Math.max(1, Math.round(maskWidth));
+  const safeMaskH = Math.max(1, Math.round(maskHeight));
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = fullW;
+  outCanvas.height = fullH;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return outCanvas;
+
+  // Draw crisp, untouched original pixels at full native dimensions
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(originalImage, 0, 0, fullW, fullH);
+
+  // Upscale smooth alpha mask cleanly and apply it via destination-in
+  const maskCanvas = document.createElement('canvas');
+  try {
+    maskCanvas.width = safeMaskW;
+    maskCanvas.height = safeMaskH;
+    const mCtx = maskCanvas.getContext('2d');
+    if (mCtx) {
+      const maskImg = mCtx.createImageData(safeMaskW, safeMaskH);
+      const d = maskImg.data;
+      const len = Math.min(refinedAlpha.length, safeMaskW * safeMaskH);
+      for (let i = 0; i < len; i++) {
+        const p = i * 4;
+        d[p] = 255;
+        d[p + 1] = 255;
+        d[p + 2] = 255;
+        d[p + 3] = refinedAlpha[i];
+      }
+      mCtx.putImageData(maskImg, 0, 0);
+
+      outCtx.save();
+      outCtx.globalCompositeOperation = 'destination-in';
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = 'high';
+      outCtx.drawImage(maskCanvas, 0, 0, fullW, fullH);
+      outCtx.restore();
+    }
+  } finally {
+    releaseCanvas(maskCanvas);
+  }
+
+  return outCanvas;
 }
 
 /**
@@ -333,23 +403,43 @@ function estimateDataUrlBytes(dataUrl: string): number {
   return Math.max(0, Math.round((base64Len * 3) / 4));
 }
 
+function canvasToBlobAsync(
+  canvas: HTMLCanvasElement,
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp',
+  quality?: number
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob((blob) => resolve(blob), mimeType, quality);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 export async function exportPhotoWithPreset(
   canvas: HTMLCanvasElement,
   preset: DownloadPreset,
-  customTargetKb: number
+  customTargetKb: number,
+  options?: { blobOnly?: boolean }
 ): Promise<{
   dataUrl: string;
+  blob: Blob | null;
   sizeBytes: number;
   width: number;
   height: number;
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
   downscaled: boolean;
 }> {
+  const blobOnly = Boolean(options?.blobOnly);
+
   if (preset === 'high_png') {
-    const dataUrl = canvas.toDataURL('image/png');
+    const blob = await canvasToBlobAsync(canvas, 'image/png');
+    const dataUrl = blobOnly && blob ? '' : canvas.toDataURL('image/png');
     return {
       dataUrl,
-      sizeBytes: estimateDataUrlBytes(dataUrl),
+      blob,
+      sizeBytes: blob ? blob.size : estimateDataUrlBytes(dataUrl),
       width: canvas.width,
       height: canvas.height,
       mimeType: 'image/png',
@@ -358,10 +448,13 @@ export async function exportPhotoWithPreset(
   }
 
   if (preset === 'std_webp') {
-    const dataUrl = canvas.toDataURL('image/webp', 0.92);
+    const quality = resolveExportQuality('std_webp') ?? HIGH_QUALITY_LOSSY_EXPORT;
+    const blob = await canvasToBlobAsync(canvas, 'image/webp', quality);
+    const dataUrl = blobOnly && blob ? '' : canvas.toDataURL('image/webp', quality);
     return {
       dataUrl,
-      sizeBytes: estimateDataUrlBytes(dataUrl),
+      blob,
+      sizeBytes: blob ? blob.size : estimateDataUrlBytes(dataUrl),
       width: canvas.width,
       height: canvas.height,
       mimeType: 'image/webp',
@@ -384,58 +477,74 @@ export async function exportPhotoWithPreset(
   };
 
   let currentCanvas = ensureJpgCanvas(canvas);
-  const targetBytes =
-    preset === 'under_50kb'
-      ? 50 * 1024
-      : preset === 'custom_kb'
-      ? Math.max(5, Math.min(10240, customTargetKb)) * 1024
-      : 0;
+  const ownedCanvases: HTMLCanvasElement[] = [currentCanvas];
+  try {
+    const targetBytes =
+      preset === 'under_50kb'
+        ? 50 * 1024
+        : preset === 'custom_kb'
+        ? Math.max(5, Math.min(10240, customTargetKb)) * 1024
+        : 0;
 
-  let quality = 0.92;
-  let dataUrl = currentCanvas.toDataURL('image/jpeg', quality);
-  let sizeBytes = estimateDataUrlBytes(dataUrl);
-  let downscaled = false;
+    let quality = resolveExportQuality(preset) ?? HIGH_QUALITY_LOSSY_EXPORT;
+    let blob = await canvasToBlobAsync(currentCanvas, 'image/jpeg', quality);
+    let dataUrl = blobOnly && blob ? '' : currentCanvas.toDataURL('image/jpeg', quality);
+    let sizeBytes = blob ? blob.size : estimateDataUrlBytes(dataUrl);
+    let downscaled = false;
 
-  if (targetBytes > 0 && sizeBytes > targetBytes) {
-    // 1. Reduce JPEG quality first (binary-like stepping down to 0.35)
-    while (quality > 0.35 && sizeBytes > targetBytes) {
-      quality = Math.max(0.35, Number((quality - 0.08).toFixed(2)));
-      dataUrl = currentCanvas.toDataURL('image/jpeg', quality);
-      sizeBytes = estimateDataUrlBytes(dataUrl);
+    if (targetBytes > 0 && sizeBytes > targetBytes) {
+      // 1. Reduce JPEG quality first (stepping down to 0.35)
+      while (quality > 0.35 && sizeBytes > targetBytes) {
+        quality = Math.max(0.35, Number((quality - 0.08).toFixed(2)));
+        blob = await canvasToBlobAsync(currentCanvas, 'image/jpeg', quality);
+        if (!blobOnly || !blob) {
+          dataUrl = currentCanvas.toDataURL('image/jpeg', quality);
+        }
+        sizeBytes = blob ? blob.size : estimateDataUrlBytes(dataUrl);
+      }
+
+      // 2. If still larger than portal limit, gently downscale pixel dimensions
+      let scale = 0.9;
+      while (sizeBytes > targetBytes && scale >= 0.35 && currentCanvas.width > 120) {
+        const nextW = Math.max(100, Math.round(canvas.width * scale));
+        const nextH = Math.max(100, Math.round(canvas.height * scale));
+        const scaled = document.createElement('canvas');
+        ownedCanvases.push(scaled);
+        scaled.width = nextW;
+        scaled.height = nextH;
+        const sCtx = scaled.getContext('2d');
+        if (sCtx) {
+          sCtx.fillStyle = '#FFFFFF';
+          sCtx.fillRect(0, 0, nextW, nextH);
+          sCtx.imageSmoothingEnabled = true;
+          sCtx.imageSmoothingQuality = 'high';
+          sCtx.drawImage(currentCanvas, 0, 0, nextW, nextH);
+        }
+        blob = await canvasToBlobAsync(scaled, 'image/jpeg', 0.8);
+        if (!blobOnly || !blob) {
+          dataUrl = scaled.toDataURL('image/jpeg', 0.8);
+        }
+        sizeBytes = blob ? blob.size : estimateDataUrlBytes(dataUrl);
+        currentCanvas = scaled;
+        downscaled = true;
+        scale -= 0.1;
+      }
     }
 
-    // 2. If still larger than portal limit, gently downscale pixel dimensions
-    let scale = 0.9;
-    while (sizeBytes > targetBytes && scale >= 0.35 && currentCanvas.width > 120) {
-      const nextW = Math.max(100, Math.round(canvas.width * scale));
-      const nextH = Math.max(100, Math.round(canvas.height * scale));
-      const scaled = document.createElement('canvas');
-      scaled.width = nextW;
-      scaled.height = nextH;
-      const sCtx = scaled.getContext('2d');
-      if (sCtx) {
-        sCtx.fillStyle = '#FFFFFF';
-        sCtx.fillRect(0, 0, nextW, nextH);
-        sCtx.imageSmoothingEnabled = true;
-        sCtx.imageSmoothingQuality = 'high';
-        sCtx.drawImage(currentCanvas, 0, 0, nextW, nextH);
-      }
-      dataUrl = scaled.toDataURL('image/jpeg', 0.8);
-      sizeBytes = estimateDataUrlBytes(dataUrl);
-      currentCanvas = scaled;
-      downscaled = true;
-      scale -= 0.1;
+    return {
+      dataUrl,
+      blob,
+      sizeBytes,
+      width: currentCanvas.width,
+      height: currentCanvas.height,
+      mimeType: 'image/jpeg',
+      downscaled
+    };
+  } finally {
+    for (const c of ownedCanvases) {
+      releaseCanvas(c);
     }
   }
-
-  return {
-    dataUrl,
-    sizeBytes,
-    width: currentCanvas.width,
-    height: currentCanvas.height,
-    mimeType: 'image/jpeg',
-    downscaled
-  };
 }
 
 export function generatePrintSheetCanvas(
@@ -482,9 +591,9 @@ export function exportPrintSheetPDF(sheetCanvas: HTMLCanvasElement, sheetSize: '
 
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
-  const imgData = sheetCanvas.toDataURL('image/jpeg', 0.95);
+  const imgData = sheetCanvas.toDataURL('image/jpeg', HIGH_QUALITY_LOSSY_EXPORT);
   pdf.addImage(imgData, 'JPEG', 0, 0, pageWidth, pageHeight);
-  pdf.save(`stamp-print-sheet-${sheetSize}.pdf`);
+  pdf.save(`cropzilly-print-sheet-${sheetSize}.pdf`);
 }
 
 export function exportSinglePhotoPDF(

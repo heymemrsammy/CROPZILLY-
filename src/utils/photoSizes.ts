@@ -3,14 +3,14 @@ import { PhotoSize, PresetSizeId } from '../types';
 export const STANDARD_SIZES: PhotoSize[] = [
   {
     id: 'original',
-    name: 'Original Ratio',
-    shortLabel: 'Original Ratio',
+    name: 'Original',
+    shortLabel: 'Original',
     dimensionsLabel: 'Full photo',
     widthMm: 0,
     heightMm: 0,
     widthPx: 0,
     heightPx: 0,
-    description: 'Full-resolution cutout keeping your photo’s original aspect ratio'
+    description: 'Full-resolution cutout keeping your photo’s original width and height'
   },
   {
     id: 'stamp',

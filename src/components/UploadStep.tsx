@@ -691,17 +691,72 @@ export const UploadStep: React.FC<UploadStepProps> = ({
           )}
         </div>
       ) : (
-        <div className="text-center mb-6">
-          <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            {title ?? 'Stamp Size Photo Background Change'}
-          </h1>
-          <StudioStepBar
-            variant="hero"
-            hasPhoto={false}
-            activeStep="upload"
-            onStepChange={() => fileInputRef.current?.click()}
-            onUploadClick={() => fileInputRef.current?.click()}
-          />
+        <div className="text-center mb-6 sm:mb-7">
+          {title ? (
+            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              {title}
+            </h1>
+          ) : (
+            <div className="flex flex-col items-center gap-3 sm:gap-3.5 relative">
+              <span className="cz-badge-float inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold tracking-tight bg-gradient-to-r from-cyan-50 via-blue-50 to-violet-50 dark:from-cyan-950/60 dark:via-blue-950/70 dark:to-violet-950/70 text-blue-700 dark:text-cyan-200 border border-blue-200/80 dark:border-cyan-500/35 shadow-sm">
+                <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                  <span className="cz-dot-pulse absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-gradient-to-r from-cyan-400 to-indigo-500" />
+                </span>
+                <span>Instant AI ID &amp; Stamp Photo Studio</span>
+              </span>
+
+              <div className="relative inline-flex items-center justify-center">
+                <div
+                  aria-hidden="true"
+                  className="cz-hero-halo absolute -inset-x-10 -inset-y-4 rounded-full blur-3xl opacity-45 dark:opacity-55 pointer-events-none"
+                />
+                <h1 className="relative text-5xl sm:text-6xl md:text-7xl font-extrabold tracking-tight leading-[1.03] cz-hero-shimmer bg-clip-text text-transparent text-balance select-none">
+                  Cropzilly
+                </h1>
+              </div>
+
+              <p className="max-w-2xl mx-auto text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed text-balance px-2">
+                Change photo backgrounds, crop exact 300 DPI stamp &amp; passport sizes, and generate print-ready sheets in seconds.
+              </p>
+
+              <div
+                aria-label="Key capabilities"
+                className="flex flex-wrap items-center justify-center gap-2 pt-0.5 px-1"
+              >
+                <span
+                  style={{ animationDelay: '80ms' }}
+                  className="cz-cap-badge inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border border-cyan-200/80 dark:border-cyan-500/35 shadow-[0_0_16px_-6px_rgba(0,198,255,0.45)]"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 shrink-0" aria-hidden="true" />
+                  100% Browser-Private AI
+                </span>
+                <span
+                  style={{ animationDelay: '180ms' }}
+                  className="cz-cap-badge inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border border-indigo-200/80 dark:border-indigo-500/35 shadow-[0_0_16px_-6px_rgba(59,59,255,0.45)]"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" aria-hidden="true" />
+                  Hair-Strand Edge Precision
+                </span>
+                <span
+                  style={{ animationDelay: '280ms' }}
+                  className="cz-cap-badge inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border border-fuchsia-200/80 dark:border-fuchsia-500/35 shadow-[0_0_16px_-6px_rgba(255,61,154,0.4)]"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500 shrink-0" aria-hidden="true" />
+                  Auto &lt; 50 KB Portal Compression
+                </span>
+              </div>
+            </div>
+          )}
+          <div className="mt-4">
+            <StudioStepBar
+              variant="hero"
+              hasPhoto={false}
+              activeStep="upload"
+              onStepChange={() => fileInputRef.current?.click()}
+              onUploadClick={() => fileInputRef.current?.click()}
+            />
+          </div>
         </div>
       )}
 
@@ -734,147 +789,180 @@ export const UploadStep: React.FC<UploadStepProps> = ({
         </ErrorBoundary>
       ) : (
         <div
-          onDragOver={(e) => {
+          data-testid="upload-dropzone"
+          data-dragging={isDragging ? 'true' : 'false'}
+          onDragEnter={(e) => {
             e.preventDefault();
             setIsDragging(true);
           }}
-          onDragLeave={() => setIsDragging(false)}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isDragging) setIsDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            setIsDragging(false);
+          }}
           onDrop={handleDrop}
           onClick={() => fileInputRef.current?.click()}
-          className={`border-2 border-dashed rounded-2xl p-8 sm:p-12 text-center cursor-pointer transition-all bg-white dark:bg-slate-900 ${
-            isUsPhotoPage
-              ? 'us-upload-glow us-section-fade'
-              : isUkPhotoPage
-              ? 'uk-upload-glow uk-section-fade'
-              : isSaudiPhotoPage
-              ? 'saudi-upload-glow saudi-section-fade'
-              : isPakistanPhotoPage
-              ? 'pak-upload-glow pak-section-fade'
-              : isIndiaPhotoPage
-              ? 'india-upload-glow india-section-fade'
-              : 'shadow-sm'
-          } ${
-            isDragging
-              ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/30'
-              : isUsPhotoPage
-              ? 'border-sky-300 dark:border-sky-800 hover:border-teal-500 hover:bg-slate-50/60 dark:hover:bg-slate-800/60'
-              : isUkPhotoPage
-              ? 'border-blue-300 dark:border-blue-800 hover:border-sky-500 hover:bg-slate-50/60 dark:hover:bg-slate-800/60'
-              : isSaudiPhotoPage
-              ? 'border-emerald-300 dark:border-emerald-800 hover:border-amber-500 hover:bg-emerald-50/30 dark:hover:bg-slate-800/60'
-              : isPakistanPhotoPage
-              ? 'border-sky-300 dark:border-sky-800 hover:border-sky-500 hover:bg-sky-50/30 dark:hover:bg-slate-800/60'
-              : isIndiaPhotoPage
-              ? 'border-indigo-300 dark:border-indigo-800 hover:border-amber-500 hover:bg-indigo-50/30 dark:hover:bg-slate-800/60'
-              : 'border-slate-300 dark:border-slate-700 hover:border-blue-500 hover:bg-slate-50/60 dark:hover:bg-slate-800/60'
-          }`}
+          className={
+            isBrandedCountryHero
+              ? `border-2 border-dashed rounded-2xl p-8 sm:p-12 text-center cursor-pointer transition-all bg-white dark:bg-slate-900 ${
+                  isUsPhotoPage
+                    ? 'us-upload-glow us-section-fade'
+                    : isUkPhotoPage
+                    ? 'uk-upload-glow uk-section-fade'
+                    : isSaudiPhotoPage
+                    ? 'saudi-upload-glow saudi-section-fade'
+                    : isPakistanPhotoPage
+                    ? 'pak-upload-glow pak-section-fade'
+                    : 'india-upload-glow india-section-fade'
+                } ${
+                  isDragging
+                    ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/30'
+                    : isUsPhotoPage
+                    ? 'border-sky-300 dark:border-sky-800 hover:border-teal-500 hover:bg-slate-50/60 dark:hover:bg-slate-800/60'
+                    : isUkPhotoPage
+                    ? 'border-blue-300 dark:border-blue-800 hover:border-sky-500 hover:bg-slate-50/60 dark:hover:bg-slate-800/60'
+                    : isSaudiPhotoPage
+                    ? 'border-emerald-300 dark:border-emerald-800 hover:border-amber-500 hover:bg-emerald-50/30 dark:hover:bg-slate-800/60'
+                    : isPakistanPhotoPage
+                    ? 'border-sky-300 dark:border-sky-800 hover:border-sky-500 hover:bg-sky-50/30 dark:hover:bg-slate-800/60'
+                    : 'border-indigo-300 dark:border-indigo-800 hover:border-amber-500 hover:bg-indigo-50/30 dark:hover:bg-slate-800/60'
+                }`
+              : 'cz-upload-box-wrap cursor-pointer'
+          }
         >
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) processFile(file);
-              e.target.value = '';
-            }}
-            accept="image/jpeg,image/png,image/webp,image/jpg"
-            className="hidden"
-          />
-
           <div
-            className={`w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5 ${
-              isUsPhotoPage
-                ? 'bg-[#0f294d] text-teal-300 border border-teal-400/30'
-                : isUkPhotoPage
-                ? 'bg-[#0f2752] text-sky-300 border border-sky-400/30'
-                : isSaudiPhotoPage
-                ? 'bg-[#062c1f] text-amber-300 border border-amber-400/35'
-                : isPakistanPhotoPage
-                ? 'bg-slate-900 text-sky-300 border border-sky-400/35'
-                : isIndiaPhotoPage
-                ? 'bg-[#111e3d] text-amber-300 border border-amber-400/35'
-                : 'bg-blue-50 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400'
-            }`}
+            className={
+              isBrandedCountryHero
+                ? ''
+                : `cz-upload-box-inner p-6 sm:p-12 text-center transition-colors ${
+                    isDragging
+                      ? 'bg-blue-50/95 dark:bg-slate-800/95'
+                      : 'bg-white dark:bg-slate-900 hover:bg-slate-50/70 dark:hover:bg-slate-900/95'
+                  }`
+            }
           >
-            <Upload className="w-7 h-7" />
-          </div>
-
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-            {activeCountryPresetLabel
-              ? isSaudiAr
-                ? `${SAUDI_AR_CONTENT.uploadHeadingPrefix} ${activeCountryPresetLabel}`
-                : `Drop your portrait for ${activeCountryPresetLabel}`
-              : 'Drop your portrait photo here'}
-          </h2>
-          <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm mt-1">
-            {isSaudiAr
-              ? SAUDI_AR_CONTENT.uploadSub
-              : 'JPG, PNG, or WebP • Full resolution • Auto EXIF orientation fix'}
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-3 mt-7">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                fileInputRef.current?.click();
+            <input
+              type="file"
+              ref={fileInputRef}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) processFile(file);
+                e.target.value = '';
               }}
-              className={`px-5 py-2.5 font-semibold rounded-xl transition-colors flex items-center gap-2 text-sm text-white ${
+              accept="image/jpeg,image/png,image/webp,image/jpg"
+              className="hidden"
+            />
+
+            <div
+              className={`w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5 ${
                 isUsPhotoPage
-                  ? 'us-cta-animated bg-[#0f294d] hover:bg-[#163a6b] border border-teal-400/40'
+                  ? 'bg-[#0f294d] text-teal-300 border border-teal-400/30'
                   : isUkPhotoPage
-                  ? 'uk-cta-animated bg-[#0f2752] hover:bg-[#173a78] border border-sky-300/45'
+                  ? 'bg-[#0f2752] text-sky-300 border border-sky-400/30'
                   : isSaudiPhotoPage
-                  ? 'saudi-cta-animated bg-[#083827] hover:bg-[#0e4d37] border border-amber-300/45'
+                  ? 'bg-[#062c1f] text-amber-300 border border-amber-400/35'
                   : isPakistanPhotoPage
-                  ? 'pak-cta-animated bg-slate-900 hover:bg-slate-800 border border-sky-400/45'
+                  ? 'bg-slate-900 text-sky-300 border border-sky-400/35'
                   : isIndiaPhotoPage
-                  ? 'india-cta-animated bg-[#111e3d] hover:bg-[#1a2e5c] border border-amber-300/45'
-                  : 'bg-blue-600 hover:bg-blue-700'
+                  ? 'bg-[#111e3d] text-amber-300 border border-amber-400/35'
+                  : 'cz-upload-icon-float bg-gradient-to-br from-blue-50 to-violet-50 dark:from-blue-950/80 dark:to-violet-950/80 border border-blue-200/70 dark:border-violet-500/30 text-blue-600 dark:text-blue-400 shadow-sm'
               }`}
             >
-              <ImageIcon className="w-4 h-4" />
-              {isSaudiAr ? SAUDI_AR_CONTENT.browseBtn : 'Browse Photo'}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                startCamera();
-              }}
-              className="px-5 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold rounded-xl transition-colors flex items-center gap-2 text-sm"
+              <Upload className="w-7 h-7" />
+            </div>
+
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              {activeCountryPresetLabel
+                ? isSaudiAr
+                  ? `${SAUDI_AR_CONTENT.uploadHeadingPrefix} ${activeCountryPresetLabel}`
+                  : `Drop your portrait for ${activeCountryPresetLabel}`
+                : 'Drop your portrait photo here'}
+            </h2>
+            <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-1">
+              {isSaudiAr
+                ? SAUDI_AR_CONTENT.uploadSub
+                : 'JPG, PNG, or WebP • Full resolution • Auto EXIF orientation fix'}
+            </p>
+
+            <div
+              className={
+                isBrandedCountryHero
+                  ? 'flex flex-wrap items-center justify-center gap-3 mt-7'
+                  : 'flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 mt-7 w-full max-w-xs sm:max-w-none mx-auto'
+              }
             >
-              <Camera className={`w-4 h-4 ${isSaudiPhotoPage ? 'text-emerald-700 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'}`} />
-              {isSaudiAr ? SAUDI_AR_CONTENT.cameraBtn : 'Use Camera'}
-            </button>
-            {isBrandedCountryHero && onOpenPrintStudio && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onOpenPrintStudio();
+                  fileInputRef.current?.click();
                 }}
-                className={`${
-                  isSaudiPhotoPage
-                    ? 'saudi-cta-animated bg-[#0b4b35] hover:bg-[#116046] border border-amber-300/35'
-                    : isUkPhotoPage
-                    ? 'uk-cta-animated bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700'
-                    : isPakistanPhotoPage
-                    ? 'pak-cta-animated bg-[#0f2752] hover:bg-[#173a78] border border-sky-300/35'
-                    : isIndiaPhotoPage
-                    ? 'india-cta-animated bg-[#1b2f5c] hover:bg-[#243d78] border border-amber-300/35'
-                    : 'us-cta-animated bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700'
-                } px-5 py-2.5 text-white font-semibold rounded-xl flex items-center gap-2 text-sm`}
+                className={
+                  isBrandedCountryHero
+                    ? `px-5 py-2.5 font-semibold rounded-xl transition-colors flex items-center gap-2 text-sm text-white ${
+                        isUsPhotoPage
+                          ? 'us-cta-animated bg-[#0f294d] hover:bg-[#163a6b] border border-teal-400/40'
+                          : isUkPhotoPage
+                          ? 'uk-cta-animated bg-[#0f2752] hover:bg-[#173a78] border border-sky-300/45'
+                          : isSaudiPhotoPage
+                          ? 'saudi-cta-animated bg-[#083827] hover:bg-[#0e4d37] border border-amber-300/45'
+                          : isPakistanPhotoPage
+                          ? 'pak-cta-animated bg-slate-900 hover:bg-slate-800 border border-sky-400/45'
+                          : 'india-cta-animated bg-[#111e3d] hover:bg-[#1a2e5c] border border-amber-300/45'
+                      }`
+                    : 'cz-browse-btn min-h-[48px] px-6 py-3 font-bold rounded-xl flex items-center justify-center gap-2.5 text-sm sm:text-[15px] text-white'
+                }
               >
-                <Printer className={`w-4 h-4 ${isSaudiPhotoPage || isIndiaPhotoPage ? 'text-amber-300' : isUkPhotoPage || isPakistanPhotoPage ? 'text-sky-300' : 'text-teal-300'} dark:text-white`} />
-                {isSaudiAr ? SAUDI_AR_CONTENT.printBtn : 'Open Print Studio'}
+                <ImageIcon className={isBrandedCountryHero ? 'w-4 h-4' : 'w-4.5 h-4.5 cz-browse-icon shrink-0'} />
+                <span className="relative z-10">{isSaudiAr ? SAUDI_AR_CONTENT.browseBtn : 'Browse Photo'}</span>
               </button>
-            )}
-          </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  startCamera();
+                }}
+                className={
+                  isBrandedCountryHero
+                    ? 'px-5 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold rounded-xl transition-colors flex items-center gap-2 text-sm'
+                    : 'cz-camera-btn min-h-[48px] px-5 py-3 font-semibold rounded-xl flex items-center justify-center gap-2 text-sm text-slate-800 dark:text-slate-100'
+                }
+              >
+                <Camera className={`w-4 h-4 shrink-0 ${isSaudiPhotoPage ? 'text-emerald-700 dark:text-emerald-400' : isBrandedCountryHero ? 'text-blue-600 dark:text-blue-400' : 'text-indigo-600 dark:text-indigo-400'}`} />
+                {isSaudiAr ? SAUDI_AR_CONTENT.cameraBtn : 'Use Camera'}
+              </button>
+              {isBrandedCountryHero && onOpenPrintStudio && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenPrintStudio();
+                  }}
+                  className={`${
+                    isSaudiPhotoPage
+                      ? 'saudi-cta-animated bg-[#0b4b35] hover:bg-[#116046] border border-amber-300/35'
+                      : isUkPhotoPage
+                      ? 'uk-cta-animated bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700'
+                      : isPakistanPhotoPage
+                      ? 'pak-cta-animated bg-[#0f2752] hover:bg-[#173a78] border border-sky-300/35'
+                      : isIndiaPhotoPage
+                      ? 'india-cta-animated bg-[#1b2f5c] hover:bg-[#243d78] border border-amber-300/35'
+                      : 'us-cta-animated bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700'
+                  } px-5 py-2.5 text-white font-semibold rounded-xl flex items-center gap-2 text-sm`}
+                >
+                  <Printer className={`w-4 h-4 ${isSaudiPhotoPage || isIndiaPhotoPage ? 'text-amber-300' : isUkPhotoPage || isPakistanPhotoPage ? 'text-sky-300' : 'text-teal-300'} dark:text-white`} />
+                  {isSaudiAr ? SAUDI_AR_CONTENT.printBtn : 'Open Print Studio'}
+                </button>
+              )}
+            </div>
 
-          <div className="mt-5 text-xs text-slate-400 dark:text-slate-500 flex items-center justify-center gap-1.5">
-            <Clipboard className="w-3.5 h-3.5" />
-            {isSaudiAr ? SAUDI_AR_CONTENT.pasteHint : 'You can also paste an image directly (Ctrl+V)'}
+            <div className="mt-5 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5">
+              <Clipboard className="w-3.5 h-3.5 shrink-0" />
+              {isSaudiAr ? SAUDI_AR_CONTENT.pasteHint : 'You can also paste an image directly (Ctrl+V)'}
+            </div>
           </div>
         </div>
       )}

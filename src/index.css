@@ -749,6 +749,507 @@ input[type="range"].studio-slider::-moz-range-thumb {
   animation: mobile-next-pulse-glow 2s ease-in-out infinite;
 }
 
+/* Scoped animations & colourful surfaces for About, Contact, and Privacy pages ONLY */
+@keyframes cz-orb-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(14px, -16px, 0) scale(1.06);
+  }
+}
+
+@keyframes cz-orb-drift-rev {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-16px, 12px, 0) scale(1.08);
+  }
+}
+
+@keyframes cz-timeline-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes cz-btn-shine-sweep {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+  }
+}
+
+.cz-info-hero-about {
+  background:
+    radial-gradient(460px circle at 88% 14%, rgba(167, 139, 250, 0.42), transparent 62%),
+    radial-gradient(420px circle at 12% 88%, rgba(56, 189, 248, 0.36), transparent 62%),
+    linear-gradient(135deg, #1d4ed8 0%, #4338ca 48%, #7c3aed 100%);
+  box-shadow: 0 24px 56px -24px rgba(79, 70, 229, 0.48);
+}
+
+.cz-info-hero-privacy {
+  background:
+    radial-gradient(460px circle at 88% 16%, rgba(45, 212, 191, 0.36), transparent 62%),
+    radial-gradient(420px circle at 14% 88%, rgba(96, 165, 250, 0.34), transparent 62%),
+    linear-gradient(135deg, #0f766e 0%, #0369a1 52%, #4338ca 100%);
+  box-shadow: 0 24px 56px -24px rgba(15, 118, 110, 0.44);
+}
+
+.cz-info-hero-contact {
+  background:
+    radial-gradient(460px circle at 88% 14%, rgba(244, 114, 182, 0.34), transparent 62%),
+    radial-gradient(420px circle at 12% 86%, rgba(56, 189, 248, 0.36), transparent 62%),
+    linear-gradient(135deg, #2563eb 0%, #6d28d9 56%, #be185d 100%);
+  box-shadow: 0 24px 56px -24px rgba(109, 40, 217, 0.46);
+}
+
+.cz-orb-float {
+  animation: cz-orb-drift 9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cz-orb-float-slow {
+  animation: cz-orb-drift-rev 12s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cz-reveal {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.cz-reveal-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.cz-card-lift {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease, border-color 240ms ease;
+}
+
+.cz-card-lift:hover {
+  transform: translate3d(0, -4px, 0);
+  box-shadow: 0 18px 36px -20px rgba(79, 70, 229, 0.32);
+}
+
+.dark .cz-card-lift:hover {
+  box-shadow: 0 18px 36px -20px rgba(99, 102, 241, 0.4);
+}
+
+.cz-timeline-track {
+  background: linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899, #06b6d4, #3b82f6);
+  background-size: 240% 100%;
+  animation: cz-timeline-shimmer 5s ease-in-out infinite;
+}
+
+.cz-timeline-track-v {
+  background: linear-gradient(180deg, #3b82f6, #8b5cf6, #ec4899, #06b6d4, #3b82f6);
+  background-size: 100% 240%;
+  animation: cz-timeline-shimmer 5s ease-in-out infinite;
+}
+
+.cz-btn-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.cz-btn-shine::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  pointer-events: none;
+}
+
+.cz-btn-shine:hover::after,
+.cz-btn-shine:focus-visible::after {
+  animation: cz-btn-shine-sweep 0.85s ease-out;
+}
+
+/* Staggered fade-slide-up entrance for 300 DPI Size Reference Table */
+@keyframes cz-ref-row-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.cz-ref-row {
+  animation: cz-ref-row-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Flagship Hero shimmer gradient, halo, floating badge, pulsing dot & capability strip */
+@keyframes cz-shimmer-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes cz-halo-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.62;
+  }
+}
+
+@keyframes cz-badge-float-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cz-badge-bob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes cz-status-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.78;
+  }
+  75%, 100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes cz-scan-line-sweep {
+  0% {
+    transform: translate3d(0, -110%, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(0, 320px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes cz-compress-fill {
+  0% {
+    transform: scaleX(0.18);
+    transform-origin: left center;
+  }
+  50% {
+    transform: scaleX(1);
+    transform-origin: left center;
+  }
+  100% {
+    transform: scaleX(0.18);
+    transform-origin: left center;
+  }
+}
+
+@keyframes cz-cta-glow-pulse {
+  0%, 100% {
+    box-shadow: 0 12px 32px -10px rgba(59, 59, 255, 0.55), 0 0 0 0 rgba(0, 198, 255, 0.35);
+  }
+  50% {
+    box-shadow: 0 16px 40px -8px rgba(139, 44, 245, 0.65), 0 0 24px 2px rgba(0, 198, 255, 0.3);
+  }
+}
+
+.cz-hero-shimmer {
+  background-image: linear-gradient(90deg, #00c6ff 0%, #3b3bff 32%, #8b2cf5 62%, #ff3d9a 85%, #00c6ff 100%);
+  background-size: 240% auto;
+  animation: cz-shimmer-flow 6.5s ease-in-out infinite;
+}
+
+.cz-hero-halo {
+  background: radial-gradient(circle, rgba(0, 198, 255, 0.45) 0%, rgba(59, 59, 255, 0.35) 38%, rgba(139, 44, 245, 0.28) 65%, rgba(255, 61, 154, 0.16) 100%);
+  animation: cz-halo-breathe 5.5s ease-in-out infinite;
+}
+
+.cz-badge-float {
+  animation: cz-badge-float-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both, cz-badge-bob 4.5s ease-in-out 0.6s infinite;
+}
+
+.cz-dot-pulse {
+  animation: cz-status-ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.cz-cap-badge {
+  animation: cz-ref-row-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cz-scan-sweep {
+  top: 0;
+  animation: cz-scan-line-sweep 1.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cz-compress-bar {
+  animation: cz-compress-fill 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cz-bento-card {
+  animation: cz-ref-row-in 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cz-cta-glow {
+  animation: cz-cta-glow-pulse 3.2s ease-in-out infinite;
+}
+
+.cz-checkerboard {
+  background-color: #f8fafc;
+  background-image:
+    linear-gradient(45deg, #cbd5e1 25%, transparent 25%),
+    linear-gradient(-45deg, #cbd5e1 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #cbd5e1 75%),
+    linear-gradient(-45deg, transparent 75%, #cbd5e1 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.dark .cz-checkerboard {
+  background-color: #0f172a;
+  background-image:
+    linear-gradient(45deg, #334155 25%, transparent 25%),
+    linear-gradient(-45deg, #334155 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #334155 75%),
+    linear-gradient(-45deg, transparent 75%, #334155 75%);
+}
+
+/* Main page animated upload box & CTA buttons (CSS-only, GPU-friendly, dark-mode & reduced-motion aware) */
+@keyframes cz-upload-border-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes cz-upload-icon-bob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes cz-browse-glow-pulse {
+  0%, 100% {
+    box-shadow: 0 10px 26px -8px rgba(79, 70, 229, 0.55), 0 0 0 0 rgba(59, 130, 246, 0.3);
+  }
+  50% {
+    box-shadow: 0 14px 32px -6px rgba(124, 58, 237, 0.65), 0 0 18px 2px rgba(139, 92, 246, 0.28);
+  }
+}
+
+@keyframes cz-browse-shine-sweep {
+  0% {
+    transform: translate3d(-150%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  42% {
+    transform: translate3d(280%, 0, 0) skewX(-20deg);
+    opacity: 1;
+  }
+  43%, 100% {
+    transform: translate3d(280%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cz-icon-gentle-bounce {
+  0%, 60%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  72% {
+    transform: translate3d(0, -3px, 0);
+  }
+  84% {
+    transform: translate3d(0, 0, 0);
+  }
+  92% {
+    transform: translate3d(0, -1.5px, 0);
+  }
+}
+
+.cz-upload-box-wrap {
+  position: relative;
+  border-radius: 1rem;
+  padding: 2px;
+  background-image: linear-gradient(125deg, #2563eb 0%, #7c3aed 33%, #ec4899 66%, #3b82f6 100%);
+  background-size: 280% 280%;
+  animation: cz-upload-border-flow 6s ease-in-out infinite;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, background-position;
+}
+
+.cz-upload-box-wrap::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 1.15rem;
+  background-image: linear-gradient(125deg, #2563eb 0%, #7c3aed 33%, #ec4899 66%, #3b82f6 100%);
+  background-size: 280% 280%;
+  animation: cz-upload-border-flow 6s ease-in-out infinite;
+  filter: blur(14px);
+  opacity: 0.28;
+  z-index: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+
+.dark .cz-upload-box-wrap::before {
+  opacity: 0.42;
+}
+
+.cz-upload-box-wrap:hover::before {
+  opacity: 0.46;
+}
+
+.dark .cz-upload-box-wrap:hover::before {
+  opacity: 0.6;
+}
+
+.cz-upload-box-wrap[data-dragging="true"] {
+  transform: translate3d(0, -4px, 0) scale(1.01);
+  animation-duration: 2.2s;
+}
+
+.cz-upload-box-wrap[data-dragging="true"]::before {
+  opacity: 0.72;
+  animation-duration: 2.2s;
+}
+
+.cz-upload-box-inner {
+  position: relative;
+  z-index: 1;
+  border-radius: calc(1rem - 2px);
+}
+
+.cz-upload-icon-float {
+  animation: cz-upload-icon-bob 3s ease-in-out infinite;
+  will-change: transform;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease;
+}
+
+.cz-upload-box-wrap[data-dragging="true"] .cz-upload-icon-float {
+  box-shadow: 0 10px 24px -6px rgba(99, 102, 241, 0.45);
+}
+
+.cz-browse-btn {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(135deg, #2563eb 0%, #4f46e5 52%, #7c3aed 100%);
+  animation: cz-browse-glow-pulse 3s ease-in-out infinite;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), filter 150ms ease;
+  will-change: transform;
+}
+
+.cz-browse-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 36%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: translate3d(-150%, 0, 0) skewX(-20deg);
+  pointer-events: none;
+  animation: cz-browse-shine-sweep 4.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.cz-browse-btn:hover {
+  transform: translate3d(0, -1px, 0);
+  filter: brightness(1.06);
+}
+
+.cz-browse-btn:active {
+  transform: scale(0.96);
+  filter: brightness(0.97);
+}
+
+.cz-browse-icon {
+  animation: cz-icon-gentle-bounce 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cz-camera-btn {
+  border: 1.5px solid transparent;
+  background-image:
+    linear-gradient(#ffffff, #ffffff),
+    linear-gradient(135deg, #2563eb 0%, #6366f1 55%, #7c3aed 100%);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), filter 150ms ease;
+}
+
+.dark .cz-camera-btn {
+  background-image:
+    linear-gradient(#0f172a, #0f172a),
+    linear-gradient(135deg, #60a5fa 0%, #818cf8 55%, #a78bfa 100%);
+}
+
+.cz-camera-btn:hover {
+  background-image:
+    linear-gradient(#f8fafc, #f8fafc),
+    linear-gradient(135deg, #1d4ed8 0%, #4f46e5 55%, #6d28d9 100%);
+  transform: translate3d(0, -1px, 0);
+}
+
+.dark .cz-camera-btn:hover {
+  background-image:
+    linear-gradient(#1e293b, #1e293b),
+    linear-gradient(135deg, #93c5fd 0%, #a5b4fc 55%, #c4b5fd 100%);
+}
+
+.cz-camera-btn:active {
+  transform: scale(0.97);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -787,8 +1288,34 @@ input[type="range"].studio-slider::-moz-range-thumb {
   .hub-flag-wave,
   .hub-flag-wave-safe,
   .hub-flag-sheen,
-  .hub-fade-in {
+  .hub-fade-in,
+  .cz-orb-float,
+  .cz-orb-float-slow,
+  .cz-timeline-track,
+  .cz-timeline-track-v,
+  .cz-btn-shine::after,
+  .cz-ref-row,
+  .cz-hero-shimmer,
+  .cz-hero-halo,
+  .cz-badge-float,
+  .cz-dot-pulse,
+  .cz-cap-badge,
+  .cz-scan-sweep,
+  .cz-compress-bar,
+  .cz-bento-card,
+  .cz-cta-glow,
+  .cz-upload-box-wrap,
+  .cz-upload-box-wrap::before,
+  .cz-upload-icon-float,
+  .cz-browse-btn,
+  .cz-browse-btn::after,
+  .cz-browse-icon {
     animation: none !important;
+  }
+
+  .cz-reveal {
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   .us-cta-animated:hover:not(:disabled),
@@ -803,7 +1330,13 @@ input[type="range"].studio-slider::-moz-range-thumb {
   .india-cta-animated:active:not(:disabled),
   .student-hub-nav-btn:hover,
   .student-hub-nav-btn:active,
-  .student-hub-card:hover {
+  .student-hub-card:hover,
+  .cz-card-lift:hover,
+  .cz-upload-box-wrap[data-dragging="true"],
+  .cz-browse-btn:hover,
+  .cz-browse-btn:active,
+  .cz-camera-btn:hover,
+  .cz-camera-btn:active {
     transform: none !important;
   }
 

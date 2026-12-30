@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  HD_LIMIT_MESSAGE,
   PROCESSING_STEPPER_ITEMS,
   computeFittedPreviewBox,
   deriveProcessingOverlayState,
   formatEngineBadgeState,
   getRotatingProcessingMessage,
   hasStudioUnsavedEdits,
+  isQuotaOrRateLimitError,
   sanitizeUserDisplayText,
   shouldShowProcessingCancel
 } from './processingUi';
@@ -180,3 +182,26 @@ test('hasStudioUnsavedEdits warns only when photo has unsaved edits and clears a
     false
   );
 });
+
+test('isQuotaOrRateLimitError catches ZeroGPU/quota/429 errors and ignores normal network errors', () => {
+  assert.equal(
+    HD_LIMIT_MESSAGE,
+    'HD limit reached for today. Your Standard photo is ready. Try HD again later.'
+  );
+  assert.equal(
+    isQuotaOrRateLimitError(
+      new Error('You have exceeded your ZeroGPU runs limit. Authenticate with a Hugging Face token for more quota - https://huggingface.co/settings/tokens')
+    ),
+    true
+  );
+  assert.equal(isQuotaOrRateLimitError('HTTP 429 Too Many Requests'), true);
+  assert.equal(isQuotaOrRateLimitError('Rate limit exceeded'), true);
+  assert.equal(isQuotaOrRateLimitError('Network timeout connecting to server'), false);
+  assert.equal(isQuotaOrRateLimitError(''), false);
+
+  const stripped = sanitizeUserDisplayText(
+    'You have exceeded your ZeroGPU runs limit. Authenticate with a Hugging Face token - https://huggingface.co/settings/tokens'
+  );
+  assert.equal(/https?:\/\/|huggingface|zerogpu|token/i.test(stripped), false);
+});
+

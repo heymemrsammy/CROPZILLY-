@@ -24,7 +24,7 @@ export const HubBackgroundTool: React.FC<HubBackgroundToolProps> = ({
             Background Changer
           </h3>
           <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-            Opens the existing StampSizePhoto editor (same models, engines, fallbacks, and mask
+            Opens the existing Cropzilly editor (same models, engines, fallbacks, and mask
             tools — zero duplicate copy).
           </p>
         </div>
@@ -59,7 +59,7 @@ export const HubBackgroundTool: React.FC<HubBackgroundToolProps> = ({
           onClick={onOpenStudio}
           className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed ${config.theme.primaryBtnClass}`}
         >
-          Open StampSizePhoto Editor
+          Open Cropzilly Editor
           <ArrowRight className="w-4 h-4" />
         </button>
       </div>

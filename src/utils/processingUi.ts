@@ -48,6 +48,27 @@ export const PROCESSING_ROTATING_MESSAGES = [
 
 export const PROCESSING_CANCEL_DELAY_MS = 4000;
 
+export const HD_LIMIT_MESSAGE =
+  'HD limit reached for today. Your Standard photo is ready. Try HD again later.';
+
+export function isQuotaOrRateLimitError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  if (!msg) return false;
+  return (
+    msg.includes('zerogpu') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('rate-limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('gpu runs limit') ||
+    msg.includes('daily limit') ||
+    msg.includes('limit reached') ||
+    msg.includes('authenticate with a hugging face token') ||
+    msg.includes('hf_token') ||
+    /\b429\b/.test(msg)
+  );
+}
+
 export function shouldShowProcessingCancel(elapsedMs: number): boolean {
   return Number.isFinite(elapsedMs) && elapsedMs >= PROCESSING_CANCEL_DELAY_MS;
 }
@@ -64,6 +85,10 @@ export function getRotatingProcessingMessage(elapsedMs: number, _isNearEnd = fal
 export function sanitizeUserDisplayText(raw: string | null | undefined): string {
   if (!raw) return '';
   let text = String(raw);
+  text = text.replace(/https?:\/\/\S+/gi, '');
+  text = text.replace(/authenticate with a .*?token.*?(\.|$)/gi, '');
+  text = text.replace(/\bhf_token\b/gi, '');
+  text = text.replace(/zerogpu(?:\s+runs\s+limit)?/gi, 'daily limit');
   text = text.replace(/zhengpeng7\/birefnet[_a-z0-9-]*/gi, 'cloud server');
   text = text.replace(/camclo\/birefnet[_a-z0-9-]*/gi, 'on-device mode');
   text = text.replace(/birefnet[\s_-]*512/gi, 'Standard (on-device)');

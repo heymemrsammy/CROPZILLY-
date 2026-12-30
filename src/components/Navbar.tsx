@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Camera,
   Crop,
   Download,
   GraduationCap,
@@ -13,6 +12,7 @@ import {
   Upload
 } from 'lucide-react';
 import type { StudioStepId } from '../types';
+import { CropzillyLogo } from './CropzillyLogo';
 
 export const STUDIO_STEPS: { id: StudioStepId; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'upload', label: 'Upload', shortLabel: 'Upload', icon: Upload },
@@ -53,14 +53,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             type="button"
             onClick={onGoHome}
             className="flex items-center gap-2 shrink-0 text-left group transition-transform duration-200 active:scale-95"
-            aria-label="StampSizePhoto"
-            title="StampSizePhoto"
+            aria-label="Cropzilly"
+            title="Cropzilly"
           >
-            <span className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs group-hover:bg-blue-700 transition-colors duration-200">
-              <Camera className="w-4 h-4" />
-            </span>
-            <span className="hidden sm:inline text-sm font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-              StampSizePhoto
+            <CropzillyLogo
+              size={36}
+              className="w-8 h-8 sm:w-9 sm:h-9 drop-shadow-xs transition-transform duration-200 group-hover:scale-105"
+            />
+            <span className="hidden sm:inline text-base font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
+              Cropzilly
             </span>
           </button>
 

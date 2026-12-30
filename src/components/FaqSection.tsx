@@ -1,7 +1,9 @@
-import React from 'react';
-import { HelpCircle } from 'lucide-react';
+import React, { useState } from 'react';
+import { HelpCircle, Plus } from 'lucide-react';
 
 export const FaqSection: React.FC = () => {
+  const [openIndex, setOpenIndex] = useState<number | null>(0);
+
   const faqs = [
     {
       q: 'How does background removal achieve fine hair quality?',
@@ -46,24 +48,82 @@ export const FaqSection: React.FC = () => {
       />
 
       <div className="text-center mb-10">
-        <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto mb-3">
+        <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500/15 to-violet-500/15 dark:from-blue-500/20 dark:to-violet-500/20 border border-blue-200/70 dark:border-blue-800/70 text-blue-600 dark:text-cyan-300 flex items-center justify-center mx-auto mb-3 shadow-xs">
           <HelpCircle className="w-5 h-5" />
         </div>
         <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
           Frequently Asked Questions
         </h2>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
+          Quick answers on cutouts, hair cleanup, portal KB limits, and 300 DPI printing.
+        </p>
       </div>
 
       <div className="space-y-3">
-        {faqs.map((faq, idx) => (
-          <div key={idx} className="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-start gap-2.5">
-              <span className="text-blue-600 dark:text-blue-400 font-extrabold">Q.</span>
-              <span>{faq.q}</span>
-            </h3>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-2 pl-6 leading-relaxed">{faq.a}</p>
-          </div>
-        ))}
+        {faqs.map((faq, idx) => {
+          const isOpen = openIndex === idx;
+          const panelId = `faq-panel-${idx}`;
+          const btnId = `faq-btn-${idx}`;
+
+          return (
+            <div
+              key={faq.q}
+              style={{ animationDelay: `${idx * 55}ms` }}
+              className={`cz-ref-row relative overflow-hidden rounded-2xl border transition-all duration-300 ease-out ${
+                isOpen
+                  ? 'bg-white dark:bg-slate-900 border-blue-300/90 dark:border-indigo-500/60 shadow-md shadow-blue-500/5 dark:shadow-indigo-950/50'
+                  : 'bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+              }`}
+            >
+              {/* Subtle active left accent bar */}
+              <div
+                aria-hidden="true"
+                className={`absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-[#00c6ff] via-[#3b3bff] to-[#8b2cf5] transition-opacity duration-300 ${
+                  isOpen ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+
+              <button
+                id={btnId}
+                type="button"
+                aria-expanded={isOpen}
+                aria-controls={panelId}
+                onClick={() => setOpenIndex((prev) => (prev === idx ? null : idx))}
+                className="w-full text-left px-5 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+              >
+                <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-start gap-2.5 leading-snug">
+                  <span className="text-blue-600 dark:text-cyan-400 font-extrabold shrink-0">Q.</span>
+                  <span>{faq.q}</span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all duration-300 ${
+                    isOpen
+                      ? 'rotate-45 bg-blue-600 border-blue-600 text-white shadow-xs'
+                      : 'rotate-0 bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300'
+                  }`}
+                >
+                  <Plus className="w-4 h-4" />
+                </span>
+              </button>
+
+              <div
+                id={panelId}
+                role="region"
+                aria-labelledby={btnId}
+                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                  isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <p className="text-sm text-slate-600 dark:text-slate-400 px-5 sm:px-6 pb-5 pl-[46px] sm:pl-[52px] leading-relaxed">
+                    {faq.a}
+                  </p>
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </section>
   );

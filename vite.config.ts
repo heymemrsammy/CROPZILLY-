@@ -2,7 +2,17 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
+
+const rootDir = path.dirname(fileURLToPath(import.meta.url));
+const ortPkgPath = path.resolve(rootDir, 'node_modules/onnxruntime-web/package.json');
+const ortVersion = fs.existsSync(ortPkgPath)
+  ? (JSON.parse(fs.readFileSync(ortPkgPath, 'utf8')) as {version: string}).version
+  : '';
+const ortCdnBase = ortVersion
+  ? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/`
+  : '';
 
 export default defineConfig(() => {
   return {
@@ -26,6 +36,26 @@ export default defineConfig(() => {
           return null;
         },
       },
+      // @huggingface/transformers sets ONNX_ENV.wasm.proxy = false and loads WASM
+      // from jsDelivr CDN at runtime, but onnxruntime-web's unused proxy branch
+      // contains a static `new URL("ort-wasm-simd-threaded.asyncify.wasm", import.meta.url)`
+      // that makes Vite emit a 25.6 MiB file (over Cloudflare Pages' 25 MB limit).
+      // Rewrite that static URL to the exact same CDN path without touching models.
+      {
+        name: 'externalize-onnx-proxy-wasm',
+        transform(code: string, id: string) {
+          if (!ortCdnBase) return null;
+          const cleanId = id.split('?')[0].replace(/\\/g, '/');
+          if (!cleanId.includes('/onnxruntime-web/dist/')) return null;
+          if (!code.includes('ort-wasm-simd-threaded')) return null;
+          const replaced = code.replace(
+            /new\s+URL\(\s*["'](ort-wasm-simd-threaded(?:\.(?:asyncify|jsep|jspi))?\.wasm)["']\s*,\s*import\.meta\.url\s*\)\.href/g,
+            (_m, file: string) => JSON.stringify(`${ortCdnBase}${file}`),
+          );
+          if (replaced === code) return null;
+          return {code: replaced, map: null};
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -36,8 +66,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(rootDir, 'dist');
+          const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -54,7 +84,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(rootDir, '.'),
       },
     },
     server: {
