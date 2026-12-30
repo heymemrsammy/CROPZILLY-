@@ -10,12 +10,20 @@ const ortPkgPath = path.resolve(rootDir, 'node_modules/onnxruntime-web/package.j
 const ortVersion = fs.existsSync(ortPkgPath)
   ? (JSON.parse(fs.readFileSync(ortPkgPath, 'utf8')) as {version: string}).version
   : '';
+const mediapipePkgPath = path.resolve(rootDir, 'node_modules/@mediapipe/tasks-vision/package.json');
+const mediapipeVersion = fs.existsSync(mediapipePkgPath)
+  ? (JSON.parse(fs.readFileSync(mediapipePkgPath, 'utf8')) as {version: string}).version
+  : '';
 const ortCdnBase = ortVersion
   ? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/`
   : '';
 
 export default defineConfig(() => {
   return {
+    define: {
+      __ORT_VERSION__: JSON.stringify(ortVersion),
+      __MEDIAPIPE_VERSION__: JSON.stringify(mediapipeVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),

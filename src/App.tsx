@@ -444,13 +444,13 @@ export function App() {
     if (initialCountryPage?.id === 'pakistan-photo') return getPakistanPhotoPresetById(DEFAULT_PAKISTAN_PRESET_ID).defaultBgColor;
     if (initialCountryPage?.id === 'saudi-photo') return getSaudiPhotoPresetById(DEFAULT_SAUDI_PRESET_ID).defaultBgColor;
     if (initialCountryPage?.id === 'uk-visa') return getUkPhotoPresetById(DEFAULT_UK_PRESET_ID).defaultBgColor;
-    return initialCountryPage?.defaultBgColor ?? savedPrefs.bgColor ?? 'white';
+    return initialCountryPage?.defaultBgColor ?? 'white';
   });
   const [customColor, setCustomColor] = useState(() => {
     if (initialCountryPage?.id === 'uk-visa') {
       return getUkPhotoPresetById(DEFAULT_UK_PRESET_ID).defaultCustomColor ?? '#EDEDED';
     }
-    return savedPrefs.customColor ?? '#1E3A8A';
+    return '#FFFFFF';
   });
   const [backgroundFillMode, setBackgroundFillMode] = useState<BackgroundFillMode>('solid');
   const [studioGradient, setStudioGradient] = useState<StudioGradientConfig>(() => ({ ...DEFAULT_STUDIO_GRADIENT }));
@@ -689,6 +689,9 @@ export function App() {
       } else {
         setSelectedPreset('original');
         setTemplateFrameState({ ...DEFAULT_TEMPLATE_FRAME_STATE });
+        setBgColor('white');
+        setCustomColor('#FFFFFF');
+        setBackgroundFillMode('solid');
         setEditingEnabled(true);
       }
     };
@@ -933,6 +936,9 @@ export function App() {
     } else {
       setSelectedPreset('original');
       setTemplateFrameState({ ...DEFAULT_TEMPLATE_FRAME_STATE });
+      setBgColor('white');
+      setCustomColor('#FFFFFF');
+      setBackgroundFillMode('solid');
       setEditingEnabled(true);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1603,6 +1609,9 @@ export function App() {
     setTemplateBeforeAfter(false);
     if (!activeCountryPage) {
       setSelectedPreset('original');
+      setBgColor('white');
+      setCustomColor('#FFFFFF');
+      setBackgroundFillMode('solid');
     }
 
     // Lazy-load MediaPipe Face Landmarker on device (never blocks upload or background removal)

@@ -10,9 +10,44 @@ import {
   yieldNextFrame
 } from '../utils/mobilePerf';
 
+declare const __ORT_VERSION__: string | undefined;
+declare const __MEDIAPIPE_VERSION__: string | undefined;
+
 const BIREFNET_SPACE = 'ZhengPeng7/BiRefNet_demo';
+const BIREFNET_SPACE_URL = `https://huggingface.co/spaces/${BIREFNET_SPACE}`;
 const MATTING_HR_WEIGHTS = ['BiRefNet_HR-matting', 'BiRefNet-matting', 'BiRefNet-portrait'];
 const GENERAL_HD_WEIGHTS = ['BiRefNet_HR', 'BiRefNet', 'BiRefNet-V2-DIS5K'];
+
+const ORT_VERSION =
+  typeof __ORT_VERSION__ !== 'undefined' && __ORT_VERSION__
+    ? __ORT_VERSION__
+    : '1.31.0-dev.20260914-8d85527a0';
+const ORT_WASM_CDN_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+
+const MEDIAPIPE_VERSION =
+  typeof __MEDIAPIPE_VERSION__ !== 'undefined' && __MEDIAPIPE_VERSION__
+    ? __MEDIAPIPE_VERSION__
+    : '1.5.0';
+const MEDIAPIPE_WASM_BASE_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/wasm`;
+const SELFIE_SEGMENTER_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
+
+const IS_PROD =
+  typeof import.meta !== 'undefined' &&
+  Boolean((import.meta as { env?: { PROD?: boolean } }).env?.PROD);
+
+const CLOUD_CONNECT_TIMEOUT_MS = IS_PROD ? 5000 : 22000;
+const CLOUD_API_TIMEOUT_MS = IS_PROD ? 5000 : 15000;
+const CLOUD_PREDICT_TIMEOUT_MS = IS_PROD ? 5000 : 65000;
+
+function logAiDebugError(stage: string, err: unknown, failingUrl?: string): void {
+  console.error('[Cropzilly AI Debug]', {
+    stage,
+    ...(failingUrl ? { failingUrl } : {}),
+    message: formatErrorMessage(err),
+    error: err
+  });
+}
 
 // Known native default resolutions from ZhengPeng7/BiRefNet_demo app.py
 const KNOWN_DEFAULT_RESOLUTIONS: Record<string, string> = {
@@ -107,9 +142,16 @@ function collectImageUrls(data: unknown): string[] {
 }
 
 async function fetchUrlAsBlob(url: string): Promise<Blob> {
-  const response = await fetch(url, { mode: 'cors' });
-  if (!response.ok) throw new Error(`Failed to fetch cutout image (HTTP ${response.status}).`);
-  return response.blob();
+  try {
+    const response = await fetch(url, { mode: 'cors' });
+    if (!response.ok) {
+      throw new Error(`Failed to fetch cutout image (HTTP ${response.status}) from ${url}.`);
+    }
+    return response.blob();
+  } catch (err) {
+    logAiDebugError('fetch-cutout-blob', err, url);
+    throw err;
+  }
 }
 
 function loadBlobAsImage(blob: Blob): Promise<HTMLImageElement> {
@@ -259,14 +301,38 @@ let cachedPreferredBackendPromise: Promise<LocalBackend> | null = null;
 let cachedLocalModelPromise: Promise<LocalModelBundle> | null = null;
 let prewarmScheduled = false;
 
+type MediaPipeSegmenterLike = {
+  segment: (input: HTMLImageElement | HTMLCanvasElement | ImageBitmap) => {
+    confidenceMasks?: Array<{
+      width: number;
+      height: number;
+      getAsFloat32Array: () => Float32Array;
+      close?: () => void;
+    }>;
+    close?: () => void;
+  };
+  close?: () => void;
+};
+
+let cachedMediaPipeSegmenterPromise: Promise<MediaPipeSegmenterLike> | null = null;
+
 async function getCloudSession(): Promise<CloudSession> {
   if (!cachedCloudSessionPromise) {
     cachedCloudSessionPromise = (async () => {
-      const client = await withTimeout(Client.connect(BIREFNET_SPACE), 22000, BIREFNET_SPACE);
-      const api = await withTimeout(client.view_api(), 15000, `${BIREFNET_SPACE} API inspection`);
+      const client = await withTimeout(
+        Client.connect(BIREFNET_SPACE),
+        CLOUD_CONNECT_TIMEOUT_MS,
+        BIREFNET_SPACE
+      );
+      const api = await withTimeout(
+        client.view_api(),
+        CLOUD_API_TIMEOUT_MS,
+        `${BIREFNET_SPACE} API inspection`
+      );
       return { client, api };
     })().catch((err) => {
       cachedCloudSessionPromise = null;
+      logAiDebugError('cloud-session-connect', err, BIREFNET_SPACE_URL);
       throw err;
     });
   }
@@ -296,10 +362,41 @@ async function detectPreferredBackend(): Promise<LocalBackend> {
   return cachedPreferredBackendPromise;
 }
 
+function configureTransformersEnv(transformers: typeof import('@huggingface/transformers')): void {
+  const env = transformers.env as {
+    allowLocalModels?: boolean;
+    allowRemoteModels?: boolean;
+    backends?: {
+      onnx?: {
+        versions?: { web?: string };
+        wasm?: {
+          wasmPaths?: string | Record<string, string>;
+          proxy?: boolean;
+        };
+      };
+    };
+  };
+
+  // Critical for Cloudflare static hosting: never try fetching relative /models/...
+  // paths (SPA fallback would return index.html instead of JSON/ONNX).
+  env.allowLocalModels = false;
+  env.allowRemoteModels = true;
+
+  const ortEnv = env.backends?.onnx;
+  if (ortEnv?.wasm) {
+    const version = ortEnv.versions?.web || ORT_VERSION;
+    const base = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${version}/dist/`;
+    // Always point explicitly to the CORS-enabled jsDelivr CDN dist URL.
+    ortEnv.wasm.wasmPaths = base;
+    ortEnv.wasm.proxy = false;
+  }
+}
+
 async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle> {
   if (!cachedLocalModelPromise) {
     cachedLocalModelPromise = (async (): Promise<LocalModelBundle> => {
       const transformers = await import('@huggingface/transformers');
+      configureTransformersEnv(transformers);
       const { AutoModel } = transformers;
       const preferred = await detectPreferredBackend();
 
@@ -310,6 +407,11 @@ async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle> {
         } as Record<string, unknown>)) as unknown as LocalModelBundle['model'];
         return { model, transformers, deviceUsed: preferred.deviceUsed, dtypeUsed: preferred.dtypeUsed };
       } catch (err) {
+        logAiDebugError(
+          `birefnet-512-load-${preferred.deviceUsed}`,
+          err,
+          `https://huggingface.co/camclo/birefnet-lite-512 (wasm: ${ORT_WASM_CDN_BASE})`
+        );
         if (preferred.deviceUsed === 'webgpu') {
           // Safe automatic fallback to WASM if WebGPU backend fails to initialize on mobile
           cachedPreferredBackendPromise = Promise.resolve({ deviceUsed: 'wasm', dtypeUsed: 'fp32' });
@@ -323,10 +425,68 @@ async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle> {
       }
     })().catch((err) => {
       cachedLocalModelPromise = null;
+      logAiDebugError(
+        'birefnet-512-init',
+        err,
+        `https://huggingface.co/camclo/birefnet-lite-512 (wasm: ${ORT_WASM_CDN_BASE})`
+      );
       throw err;
     });
   }
   return cachedLocalModelPromise!;
+}
+
+async function getOrLoadMediaPipeSegmenter(): Promise<MediaPipeSegmenterLike> {
+  if (!cachedMediaPipeSegmenterPromise) {
+    cachedMediaPipeSegmenterPromise = (async (): Promise<MediaPipeSegmenterLike> => {
+      const vision = await withTimeout(
+        import('@mediapipe/tasks-vision'),
+        15000,
+        'MediaPipe vision library load'
+      );
+      const filesetResolver = await withTimeout(
+        vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_BASE_URL),
+        15000,
+        'MediaPipe WASM runtime load'
+      );
+
+      try {
+        return (await withTimeout(
+          vision.ImageSegmenter.createFromOptions(filesetResolver, {
+            baseOptions: {
+              modelAssetPath: SELFIE_SEGMENTER_MODEL_URL,
+              delegate: 'GPU'
+            },
+            runningMode: 'IMAGE',
+            outputCategoryMask: false,
+            outputConfidenceMasks: true
+          }),
+          15000,
+          'MediaPipe Selfie Segmenter GPU load'
+        )) as unknown as MediaPipeSegmenterLike;
+      } catch (gpuErr) {
+        logAiDebugError('mediapipe-segmenter-gpu-fallback', gpuErr, SELFIE_SEGMENTER_MODEL_URL);
+        return (await withTimeout(
+          vision.ImageSegmenter.createFromOptions(filesetResolver, {
+            baseOptions: {
+              modelAssetPath: SELFIE_SEGMENTER_MODEL_URL,
+              delegate: 'CPU'
+            },
+            runningMode: 'IMAGE',
+            outputCategoryMask: false,
+            outputConfidenceMasks: true
+          }),
+          15000,
+          'MediaPipe Selfie Segmenter CPU load'
+        )) as unknown as MediaPipeSegmenterLike;
+      }
+    })().catch((err) => {
+      cachedMediaPipeSegmenterPromise = null;
+      logAiDebugError('mediapipe-segmenter-init', err, `${MEDIAPIPE_WASM_BASE_URL} | ${SELFIE_SEGMENTER_MODEL_URL}`);
+      throw err;
+    });
+  }
+  return cachedMediaPipeSegmenterPromise;
 }
 
 /**
@@ -360,7 +520,7 @@ async function callBiRefNetSpace(
   preferredWeights: string[],
   displayLabel: string,
   onStage?: (progress: StudioProgress) => void,
-  timeoutMs: number = 65000
+  timeoutMs: number = CLOUD_PREDICT_TIMEOUT_MS
 ): Promise<CloudCallResult> {
   onStage?.({
     stage: 'uploading',
@@ -610,6 +770,121 @@ async function runLocalBiRefNet512Fallback(
   }
 }
 
+async function runMediaPipeSelfieFallback(
+  origRgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  onStage?: (progress: StudioProgress) => void
+): Promise<{ alpha: Uint8Array; modelWidth: number; modelHeight: number }> {
+  onStage?.({
+    stage: 'extracting',
+    label: 'Running on-device portrait segmentation...',
+    detail: 'MediaPipe Selfie Segmentation (Chrome backup)'
+  });
+
+  await yieldNextFrame();
+  const segmenter = await getOrLoadMediaPipeSegmenter();
+  const srcCanvas = document.createElement('canvas');
+  const maskCanvas = document.createElement('canvas');
+  const fullCanvas = document.createElement('canvas');
+  let segResult: ReturnType<MediaPipeSegmenterLike['segment']> | null = null;
+
+  try {
+    srcCanvas.width = width;
+    srcCanvas.height = height;
+    const sCtx = srcCanvas.getContext('2d');
+    if (!sCtx) throw new Error('Source canvas unavailable for MediaPipe.');
+    sCtx.putImageData(new ImageData(new Uint8ClampedArray(origRgba), width, height), 0, 0);
+
+    await yieldNextFrame();
+    segResult = segmenter.segment(srcCanvas);
+    const masks = segResult?.confidenceMasks;
+    if (!masks || masks.length === 0) {
+      throw new Error('MediaPipe Selfie Segmenter returned no confidence mask.');
+    }
+
+    // selfie_segmenter outputs 1 mask (foreground probability); multiclass outputs [bg, ..., person]
+    const personMask = masks.length >= 2 ? masks[masks.length - 1] : masks[0];
+    const mw = personMask.width;
+    const mh = personMask.height;
+    const raw = personMask.getAsFloat32Array();
+    if (!raw || raw.length < mw * mh) {
+      throw new Error('MediaPipe Selfie Segmenter returned empty mask buffer.');
+    }
+
+    // Guard polarity: if a single-channel mask ever encodes background=1, person=0
+    // (rare older model exports), check outer edge average vs center average.
+    let invert = false;
+    if (masks.length === 1) {
+      let edgeSum = 0;
+      let edgeCount = 0;
+      for (let x = 0; x < mw; x += Math.max(1, Math.floor(mw / 16))) {
+        edgeSum += raw[x] + raw[(mh - 1) * mw + x];
+        edgeCount += 2;
+      }
+      let centerSum = 0;
+      let centerCount = 0;
+      const y0 = Math.floor(mh * 0.3);
+      const y1 = Math.floor(mh * 0.7);
+      const x0 = Math.floor(mw * 0.3);
+      const x1 = Math.floor(mw * 0.7);
+      const stepY = Math.max(1, Math.floor((y1 - y0) / 10));
+      const stepX = Math.max(1, Math.floor((x1 - x0) / 10));
+      for (let y = y0; y < y1; y += stepY) {
+        for (let x = x0; x < x1; x += stepX) {
+          centerSum += raw[y * mw + x];
+          centerCount++;
+        }
+      }
+      const edgeAvg = edgeCount > 0 ? edgeSum / edgeCount : 0;
+      const centerAvg = centerCount > 0 ? centerSum / centerCount : 1;
+      if (edgeAvg > 0.65 && centerAvg < 0.35) {
+        invert = true;
+      }
+    }
+
+    maskCanvas.width = mw;
+    maskCanvas.height = mh;
+    const mCtx = maskCanvas.getContext('2d');
+    if (!mCtx) throw new Error('Mask canvas unavailable for MediaPipe.');
+    const maskImg = mCtx.createImageData(mw, mh);
+    for (let i = 0; i < mw * mh; i++) {
+      const prob = Math.max(0, Math.min(1, Number(raw[i])));
+      const fg = invert ? 1 - prob : prob;
+      const a = Math.round(fg * 255);
+      const p = i * 4;
+      maskImg.data[p] = a;
+      maskImg.data[p + 1] = a;
+      maskImg.data[p + 2] = a;
+      maskImg.data[p + 3] = 255;
+    }
+    mCtx.putImageData(maskImg, 0, 0);
+
+    fullCanvas.width = width;
+    fullCanvas.height = height;
+    const fCtx = fullCanvas.getContext('2d');
+    if (!fCtx) throw new Error('Upscale canvas unavailable for MediaPipe.');
+    fCtx.imageSmoothingEnabled = true;
+    fCtx.imageSmoothingQuality = 'high';
+    fCtx.drawImage(maskCanvas, 0, 0, width, height);
+    const fullData = fCtx.getImageData(0, 0, width, height).data;
+
+    const alpha = new Uint8Array(width * height);
+    for (let i = 0; i < width * height; i++) alpha[i] = fullData[i * 4];
+    return { alpha, modelWidth: mw, modelHeight: mh };
+  } finally {
+    try {
+      segResult?.confidenceMasks?.forEach((m) => m.close?.());
+      segResult?.close?.();
+    } catch {
+      /* ignore mask dispose errors */
+    }
+    releaseCanvas(srcCanvas);
+    releaseCanvas(maskCanvas);
+    releaseCanvas(fullCanvas);
+  }
+}
+
 export async function runMattingHR(
   originalFile: File | Blob,
   exifFixedImage: HTMLImageElement,
@@ -636,12 +911,16 @@ export async function runMattingHR(
   const errors: string[] = [];
 
   try {
-    const cloudRes = await callBiRefNetSpace(
+    const cloudCall = callBiRefNetSpace(
       uploadBlob,
       MATTING_HR_WEIGHTS,
       'Matting-HR (Cloud)',
-      onStage
+      onStage,
+      CLOUD_PREDICT_TIMEOUT_MS
     );
+    const cloudRes = IS_PROD
+      ? await withTimeout(cloudCall, CLOUD_PREDICT_TIMEOUT_MS, 'Cloud Space metadata/inference')
+      : await cloudCall;
 
     onStage?.({
       stage: 'rendering',
@@ -729,7 +1008,8 @@ export async function runMattingHR(
     };
   } catch (err) {
     const msg = formatErrorMessage(err);
-    console.warn('[BiRefNet Debug] Matting-HR cloud failed, falling back to local BiRefNet 512:', err);
+    logAiDebugError('cloud-matting-hr-fallback', err, BIREFNET_SPACE_URL);
+    console.warn('[BiRefNet Debug] Matting-HR cloud failed, falling back to local BiRefNet 512:', msg);
     errors.push(`Matting-HR cloud: ${msg}`);
   }
 
@@ -801,7 +1081,82 @@ export async function runMattingHR(
       debugInfo
     };
   } catch (fallbackErr) {
+    logAiDebugError(
+      'birefnet-512-fallback-failed',
+      fallbackErr,
+      `https://huggingface.co/camclo/birefnet-lite-512 (wasm: ${ORT_WASM_CDN_BASE})`
+    );
     errors.push(`BiRefNet 512 fallback: ${formatErrorMessage(fallbackErr)}`);
+  }
+
+  try {
+    const mp = await runMediaPipeSelfieFallback(origRgba, width, height, onStage);
+    const hairRegionMask = computeHairRegionMask(mp.alpha, width, height);
+    const counts = countSoftAlphaPixels(mp.alpha, hairRegionMask, width, height);
+    const rawMaskPngBlob = await encodeAlphaAsLosslessPng(mp.alpha, width, height);
+
+    const debugInfo: CutoutDebugInfo = {
+      space: 'MediaPipe Selfie Segmenter (LOCAL BACKUP)',
+      endpoint: 'ImageSegmenter.segment (browser)',
+      weightsFile: 'selfie_segmenter float16',
+      resolutionRequested: `${mp.modelWidth}x${mp.modelHeight}`,
+      resolutionEffective: `${mp.modelWidth}x${mp.modelHeight} (upscaled to original photo size)`,
+      usedFallback: true,
+      fallbackReason: errors.join(' | '),
+      uploadedFile: {
+        name: fileName,
+        type: uploadBlob.type || 'unknown',
+        sizeBytes: uploadBlob.size,
+        width,
+        height,
+        sentUnmodifiedOriginal: true
+      },
+      returnedImage: {
+        url: SELFIE_SEGMENTER_MODEL_URL,
+        allUrls: [SELFIE_SEGMENTER_MODEL_URL],
+        chosenIndex: 0,
+        width: mp.modelWidth,
+        height: mp.modelHeight,
+        mimeType: 'image/png',
+        sizeBytes: rawMaskPngBlob?.size ?? 0,
+        hasTransparency: true,
+        resizedToMatchInput: width !== mp.modelWidth || height !== mp.modelHeight
+      },
+      rawResponseJson: safeJsonStringify({
+        fallback: true,
+        backupEngine: 'mediapipe-selfie-segmenter',
+        errors
+      }),
+      hairSoftAlphaCount: counts.hairSoftAlphaCount,
+      hairRegionPixels: counts.hairRegionPixels,
+      fullSoftAlphaCount: counts.fullSoftAlphaCount,
+      usedModelDecontaminatedRgb: false,
+      dimensionMismatchWarning: null
+    };
+
+    return {
+      origRgba,
+      modelCutoutRgba: null,
+      rawMaskPngBlob,
+      mattingAlpha: mp.alpha,
+      generalAlpha: null,
+      combinedAlpha: null,
+      hairRegionMask,
+      width,
+      height,
+      mattingEngineLabel: 'Standard (on-device)',
+      generalEngineLabel: null,
+      usedLocalFallback: true,
+      inferenceTimeMs: Math.round(performance.now() - start),
+      debugInfo
+    };
+  } catch (mpErr) {
+    logAiDebugError(
+      'mediapipe-selfie-backup-failed',
+      mpErr,
+      `${MEDIAPIPE_WASM_BASE_URL} | ${SELFIE_SEGMENTER_MODEL_URL}`
+    );
+    errors.push(`MediaPipe fallback: ${formatErrorMessage(mpErr)}`);
     throw new Error(`Background removal failed. ${errors.join(' | ')}`);
   }
 }
