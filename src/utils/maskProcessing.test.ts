@@ -9,11 +9,14 @@ import {
   applyManualHairBrushDab,
   buildStudioCutoutRgba,
   combineMasksByRegion,
+  computeAdaptiveMaskSmoothingParams,
   computeCropSourceRect,
   computeHairRegionMask,
   computePrintSheetLayout,
   computeSmartCropTransform,
-  countSoftAlphaPixels
+  countSoftAlphaPixels,
+  shiftAlphaMask,
+  smoothAndSharpenAlphaMask
 } from './maskProcessing.ts';
 
 test('edge cleanup defaults are -3.0 while other post-processing defaults stay OFF', () => {
@@ -198,3 +201,75 @@ test('crop zoom and print sheet 8/12/24 layout geometry remain exact', () => {
     }
   }
 });
+
+test('computeAdaptiveMaskSmoothingParams skips native 1:1 masks and scales smoothly for upscaled masks', () => {
+  assert.deepEqual(computeAdaptiveMaskSmoothingParams(1024, 1024, 1024, 1024), {
+    blurSigmaPx: 0,
+    contrastStrength: 0
+  });
+  const mp = computeAdaptiveMaskSmoothingParams(256, 256, 896, 1200);
+  assert.ok(mp.blurSigmaPx >= 1.5 && mp.blurSigmaPx <= 3.2, `Expected 1.5..3.2, got ${mp.blurSigmaPx}`);
+  assert.ok(mp.contrastStrength >= 7.5);
+  const b512 = computeAdaptiveMaskSmoothingParams(512, 512, 896, 1200);
+  assert.ok(b512.blurSigmaPx >= 1.5 && b512.blurSigmaPx <= 3.2, `Expected 1.5..3.2, got ${b512.blurSigmaPx}`);
+  assert.ok(mp.blurSigmaPx > b512.blurSigmaPx);
+});
+
+test('smoothAndSharpenAlphaMask turns blocky staircase diagonal into crisp anti-aliased edge', () => {
+  const w = 64;
+  const h = 64;
+  const raw = new Uint8Array(w * h);
+  // Create a blocky 4x4 staircase diagonal
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const bx = Math.floor(x / 4);
+      const by = Math.floor(y / 4);
+      raw[y * w + x] = bx >= by ? 255 : 0;
+    }
+  }
+  const smoothed = smoothAndSharpenAlphaMask(raw, w, h, 2.2, 9.0);
+  // Far corners remain pure 0 and pure 255
+  assert.equal(smoothed[4 * w + 58], 255);
+  assert.equal(smoothed[58 * w + 4], 0);
+  // Anti-aliased transition pixels must exist along the diagonal (no longer binary 0/255)
+  let softCount = 0;
+  for (let i = 0; i < smoothed.length; i++) {
+    if (smoothed[i] >= 15 && smoothed[i] <= 240) softCount++;
+  }
+  assert.ok(softCount > 40, `Expected smooth anti-aliased diagonal pixels, got ${softCount}`);
+});
+
+test('shiftAlphaMask at -3.0 erodes circular curve smoothly and anti-aliases edges without square jumps', () => {
+  const w = 96;
+  const h = 96;
+  const mask = new Float32Array(w * h);
+  const cx = 48;
+  const cy = 48;
+  const radius = 32;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      mask[y * w + x] = d <= radius ? 1 : 0;
+    }
+  }
+  const eroded = shiftAlphaMask(mask, w, h, -3.0);
+  // Center remains solid foreground
+  assert.equal(Math.round(eroded[cy * w + cx] * 255), 255);
+  // Original outer circle rim (distance = 32) is eroded cleanly to 0
+  assert.equal(Math.round(eroded[cy * w + (cx + radius)] * 255), 0);
+  // Isotropic symmetry check: cardinal vs 45-degree diagonal at distance 29 (exact eroded radius)
+  const cardinalAt29 = eroded[cy * w + (cx + 29)];
+  const diagOffset = Math.round(29 / Math.SQRT2);
+  const diagAt29 = eroded[(cy + diagOffset) * w + (cx + diagOffset)];
+  assert.ok(
+    Math.abs(cardinalAt29 - diagAt29) < 0.28,
+    `Expected circular isotropic erosion, got cardinal=${cardinalAt29.toFixed(3)} diag=${diagAt29.toFixed(3)}`
+  );
+  // Anti-aliased transition band must exist
+  let softCount = 0;
+  for (let i = 0; i < eroded.length; i++) {
+    if (eroded[i] > 0.05 && eroded[i] < 0.95) softCount++;
+  }
+  assert.ok(softCount > 100, `Expected anti-aliased curve pixels, got ${softCount}`);
+});
+

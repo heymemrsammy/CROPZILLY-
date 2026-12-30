@@ -127,6 +127,181 @@ function morphInteger(
   return out;
 }
 
+const SDF_INF = 1e6;
+
+/**
+ * Fast 2-pass Chamfer 5-7-11 Euclidean distance transform approximation (normalized to pixels).
+ * Produces smooth, isotropic circular distances across all 360° angles so curved edges
+ * (ears, cheeks, jawline, shoulders) erode/dilate without square box staircase artifacts.
+ */
+function computeUnsignedDistance(
+  distInit: Float32Array,
+  width: number,
+  height: number
+): Float32Array {
+  const dist = new Float32Array(distInit);
+  const w = width;
+  const h = height;
+  const d1 = 1.0; // orthogonal (5/5)
+  const d2 = 1.41421356; // diagonal (~7/5, exact sqrt(2))
+  const d3 = 2.23606798; // knight step (~11/5, exact sqrt(5))
+
+  // Forward pass
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const idx = row + x;
+      let best = dist[idx];
+      if (best <= 0) continue;
+
+      if (x > 0) {
+        const c = dist[idx - 1] + d1;
+        if (c < best) best = c;
+      }
+      if (y > 0) {
+        const c = dist[idx - w] + d1;
+        if (c < best) best = c;
+        if (x > 0) {
+          const cd = dist[idx - w - 1] + d2;
+          if (cd < best) best = cd;
+        }
+        if (x + 1 < w) {
+          const cd = dist[idx - w + 1] + d2;
+          if (cd < best) best = cd;
+        }
+        if (y > 1) {
+          if (x > 0) {
+            const ck = dist[idx - 2 * w - 1] + d3;
+            if (ck < best) best = ck;
+          }
+          if (x + 1 < w) {
+            const ck = dist[idx - 2 * w + 1] + d3;
+            if (ck < best) best = ck;
+          }
+        }
+        if (x > 1) {
+          const ck = dist[idx - w - 2] + d3;
+          if (ck < best) best = ck;
+        }
+        if (x + 2 < w) {
+          const ck = dist[idx - w + 2] + d3;
+          if (ck < best) best = ck;
+        }
+      }
+      dist[idx] = best;
+    }
+  }
+
+  // Backward pass
+  for (let y = h - 1; y >= 0; y--) {
+    const row = y * w;
+    for (let x = w - 1; x >= 0; x--) {
+      const idx = row + x;
+      let best = dist[idx];
+      if (best <= 0) continue;
+
+      if (x + 1 < w) {
+        const c = dist[idx + 1] + d1;
+        if (c < best) best = c;
+      }
+      if (y + 1 < h) {
+        const c = dist[idx + w] + d1;
+        if (c < best) best = c;
+        if (x + 1 < w) {
+          const cd = dist[idx + w + 1] + d2;
+          if (cd < best) best = cd;
+        }
+        if (x > 0) {
+          const cd = dist[idx + w - 1] + d2;
+          if (cd < best) best = cd;
+        }
+        if (y + 2 < h) {
+          if (x + 1 < w) {
+            const ck = dist[idx + 2 * w + 1] + d3;
+            if (ck < best) best = ck;
+          }
+          if (x > 0) {
+            const ck = dist[idx + 2 * w - 1] + d3;
+            if (ck < best) best = ck;
+          }
+        }
+        if (x + 2 < w) {
+          const ck = dist[idx + w + 2] + d3;
+          if (ck < best) best = ck;
+        }
+        if (x > 1) {
+          const ck = dist[idx + w - 2] + d3;
+          if (ck < best) best = ck;
+        }
+      }
+      dist[idx] = best;
+    }
+  }
+
+  return dist;
+}
+
+/**
+ * Compute an anti-aliased signed distance field from a continuous [0..1] alpha mask.
+ * Positive inside the subject, negative outside, zero at the 0.5 boundary contour.
+ */
+function computeSignedDistanceField(
+  mask: Float32Array,
+  width: number,
+  height: number
+): Float32Array {
+  const n = width * height;
+  const fgInit = new Float32Array(n);
+  const bgInit = new Float32Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const a = mask[i];
+    if (a >= 0.5) {
+      fgInit[i] = SDF_INF;
+      bgInit[i] = 0;
+    } else {
+      fgInit[i] = 0;
+      bgInit[i] = SDF_INF;
+    }
+  }
+
+  // Seed exact sub-pixel offsets strictly along pixels crossing the 0.5 boundary contour
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const idx = row + x;
+      const a = mask[idx];
+      const inside = a >= 0.5;
+      const touchesOpposite =
+        (x > 0 && (mask[idx - 1] >= 0.5) !== inside) ||
+        (x + 1 < width && (mask[idx + 1] >= 0.5) !== inside) ||
+        (y > 0 && (mask[idx - width] >= 0.5) !== inside) ||
+        (y + 1 < height && (mask[idx + width] >= 0.5) !== inside);
+      if (touchesOpposite) {
+        if (inside) {
+          fgInit[idx] = Math.max(0.05, Math.min(0.95, a - 0.5));
+        } else {
+          bgInit[idx] = Math.max(0.05, Math.min(0.95, 0.5 - a));
+        }
+      }
+    }
+  }
+
+  const distIn = computeUnsignedDistance(fgInit, width, height);
+  const distOut = computeUnsignedDistance(bgInit, width, height);
+
+  const sdf = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    sdf[i] = mask[i] >= 0.5 ? distIn[i] : -distOut[i];
+  }
+  return sdf;
+}
+
+/**
+ * Smooth, anti-aliased isotropic edge shift (erosion when shiftPx < 0, dilation when > 0).
+ * Uses a sub-pixel signed-distance falloff instead of harsh square box morphology,
+ * keeping ears, cheeks, jawline, shoulders, and hair contours buttery smooth.
+ */
 export function shiftAlphaMask(
   mask: Float32Array,
   width: number,
@@ -138,20 +313,23 @@ export function shiftAlphaMask(
     return new Float32Array(mask);
   }
 
-  const isDilate = shiftPx > 0;
   const absShift = Math.abs(shiftPx);
-  const rLow = Math.floor(absShift);
-  const frac = absShift - rLow;
+  // Pre-smooth slightly on normal/large photos so any residual mask pixelation never turns jagged
+  const workingMask =
+    Math.min(width, height) >= 64
+      ? featherAlphaGaussian(mask, width, height, Math.min(1.25, Math.max(0.7, absShift * 0.3)))
+      : mask;
 
-  const base = rLow === 0 ? new Float32Array(mask) : morphInteger(mask, width, height, rLow, isDilate);
-  if (frac < 1e-4) return base;
-
-  const high = morphInteger(mask, width, height, rLow + 1, isDilate);
+  const sdf = computeSignedDistanceField(workingMask, width, height);
+  // Smooth anti-aliasing transition band (proportional to shift, crisp yet never staircase-jagged)
+  const aaWidth = Math.min(1.85, Math.max(0.9, 0.8 + absShift * 0.14));
   const out = new Float32Array(n);
-  const invFrac = 1 - frac;
+
   for (let i = 0; i < n; i++) {
-    out[i] = base[i] * invFrac + high[i] * frac;
+    const shifted = sdf[i] + shiftPx;
+    out[i] = smoothstep(-aaWidth, aaWidth, shifted);
   }
+
   return out;
 }
 
@@ -166,8 +344,8 @@ export function featherAlphaGaussian(
     return new Float32Array(mask);
   }
 
-  const sigma = Math.max(0.05, Math.min(4.0, sigmaPx));
-  const radius = Math.min(10, Math.max(1, Math.ceil(sigma * 2.5)));
+  const sigma = Math.max(0.05, Math.min(6.0, sigmaPx));
+  const radius = Math.min(14, Math.max(1, Math.ceil(sigma * 2.5)));
   const kSize = 2 * radius + 1;
   const kernel = new Float32Array(kSize);
   const twoSigmaSq = 2 * sigma * sigma;
@@ -208,6 +386,74 @@ export function featherAlphaGaussian(
     }
   }
 
+  return out;
+}
+
+/**
+ * Compute resolution-adaptive alpha smoothing parameters for upscaled segmentation masks.
+ * Returns blurSigmaPx = 0 for native 1:1 high-res masks so fine flyaway hair stays untouched.
+ */
+export function computeAdaptiveMaskSmoothingParams(
+  srcWidth: number,
+  srcHeight: number,
+  dstWidth: number,
+  dstHeight: number
+): { blurSigmaPx: number; contrastStrength: number } {
+  const scale = Math.max(
+    dstWidth / Math.max(1, srcWidth),
+    dstHeight / Math.max(1, srcHeight)
+  );
+  if (scale <= 1.05) {
+    return { blurSigmaPx: 0, contrastStrength: 0 };
+  }
+  const blurSigmaPx = Math.max(1.5, Math.min(3.2, scale * 0.62 + dstWidth / 1600));
+  const contrastStrength = scale >= 2.5 ? 9.5 : 7.5;
+  return { blurSigmaPx, contrastStrength };
+}
+
+/**
+ * Smooth an upscaled alpha mask with a Gaussian filter and apply a normalized sigmoid
+ * contrast curve centered at 0.5 so edges become crisp, anti-aliased, and free of
+ * staircase pixels or blocky artifacts.
+ */
+export function smoothAndSharpenAlphaMask(
+  alphaBytes: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number,
+  blurSigmaPx: number,
+  contrastStrength: number = 8.5
+): Uint8Array {
+  const n = width * height;
+  if (n === 0 || alphaBytes.length !== n) {
+    return new Uint8Array(alphaBytes);
+  }
+  if (blurSigmaPx <= 0.05 && contrastStrength <= 0.05) {
+    return new Uint8Array(alphaBytes);
+  }
+
+  const alphaF = new Float32Array(n);
+  for (let i = 0; i < n; i++) alphaF[i] = alphaBytes[i] / 255;
+
+  const smoothed = blurSigmaPx > 0.05 ? featherAlphaGaussian(alphaF, width, height, blurSigmaPx) : alphaF;
+
+  const out = new Uint8Array(n);
+  if (contrastStrength > 0.05) {
+    const k = Math.max(1, Math.min(18, contrastStrength));
+    const lo = 1 / (1 + Math.exp(0.5 * k));
+    const hi = 1 / (1 + Math.exp(-0.5 * k));
+    const invSpan = 1 / Math.max(1e-6, hi - lo);
+    for (let i = 0; i < n; i++) {
+      const s = 1 / (1 + Math.exp(-k * (smoothed[i] - 0.5)));
+      const norm = (s - lo) * invSpan;
+      const byte = Math.round(norm * 255);
+      out[i] = byte < 0 ? 0 : byte > 255 ? 255 : byte;
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const byte = Math.round(smoothed[i] * 255);
+      out[i] = byte < 0 ? 0 : byte > 255 ? 255 : byte;
+    }
+  }
   return out;
 }
 

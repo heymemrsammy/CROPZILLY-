@@ -1,6 +1,11 @@
 import { Client } from '@gradio/client';
 import type { CutoutData, CutoutDebugInfo, StudioProgress } from '../types';
-import { computeHairRegionMask, countSoftAlphaPixels } from '../utils/maskProcessing';
+import {
+  computeAdaptiveMaskSmoothingParams,
+  computeHairRegionMask,
+  countSoftAlphaPixels,
+  smoothAndSharpenAlphaMask
+} from '../utils/maskProcessing';
 import {
   computeConstrainedDimensions,
   getInferenceMaxSide,
@@ -36,9 +41,9 @@ const IS_PROD =
   typeof import.meta !== 'undefined' &&
   Boolean((import.meta as { env?: { PROD?: boolean } }).env?.PROD);
 
-const CLOUD_CONNECT_TIMEOUT_MS = IS_PROD ? 5000 : 22000;
-const CLOUD_API_TIMEOUT_MS = IS_PROD ? 5000 : 15000;
-const CLOUD_PREDICT_TIMEOUT_MS = IS_PROD ? 5000 : 65000;
+const CLOUD_CONNECT_TIMEOUT_MS = IS_PROD ? 20000 : 22000;
+const CLOUD_API_TIMEOUT_MS = IS_PROD ? 20000 : 15000;
+const CLOUD_PREDICT_TIMEOUT_MS = IS_PROD ? 30000 : 65000;
 
 function logAiDebugError(stage: string, err: unknown, failingUrl?: string): void {
   console.error('[Cropzilly AI Debug]', {
@@ -282,6 +287,65 @@ async function encodeAlphaAsLosslessPng(alpha: Uint8Array, width: number, height
     return await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
   } finally {
     releaseCanvas(canvas);
+  }
+}
+
+/**
+ * Multi-step progressive canvas upscale (<= 1.85x per step) with high-quality smoothing,
+ * followed by resolution-adaptive Gaussian blur and a normalized sigmoid contrast curve
+ * on the alpha channel ONLY so low-res masks never show staircase or blocky artifacts.
+ */
+function progressiveUpscaleMaskToAlpha(
+  maskCanvas: HTMLCanvasElement,
+  targetWidth: number,
+  targetHeight: number
+): Uint8Array {
+  const srcW = Math.max(1, maskCanvas.width);
+  const srcH = Math.max(1, maskCanvas.height);
+  const dstW = Math.max(1, targetWidth);
+  const dstH = Math.max(1, targetHeight);
+
+  let current: HTMLCanvasElement = maskCanvas;
+  const temps: HTMLCanvasElement[] = [];
+
+  try {
+    let cw = srcW;
+    let ch = srcH;
+    const maxStep = 1.85;
+
+    while (cw < dstW || ch < dstH) {
+      const nextW = cw < dstW ? Math.min(dstW, Math.round(cw * maxStep)) : dstW;
+      const nextH = ch < dstH ? Math.min(dstH, Math.round(ch * maxStep)) : dstH;
+      const stepCanvas = document.createElement('canvas');
+      stepCanvas.width = nextW;
+      stepCanvas.height = nextH;
+      const sCtx = stepCanvas.getContext('2d');
+      if (!sCtx) throw new Error('Upscale canvas unavailable.');
+      sCtx.imageSmoothingEnabled = true;
+      sCtx.imageSmoothingQuality = 'high';
+      sCtx.drawImage(current, 0, 0, nextW, nextH);
+      temps.push(stepCanvas);
+      current = stepCanvas;
+      cw = nextW;
+      ch = nextH;
+    }
+
+    const finalCtx = current.getContext('2d');
+    if (!finalCtx) throw new Error('Final mask canvas unavailable.');
+    const fullData = finalCtx.getImageData(0, 0, dstW, dstH).data;
+    const n = dstW * dstH;
+    const rawAlpha = new Uint8Array(n);
+    for (let i = 0; i < n; i++) rawAlpha[i] = fullData[i * 4];
+
+    const { blurSigmaPx, contrastStrength } = computeAdaptiveMaskSmoothingParams(
+      srcW,
+      srcH,
+      dstW,
+      dstH
+    );
+    return smoothAndSharpenAlphaMask(rawAlpha, dstW, dstH, blurSigmaPx, contrastStrength);
+  } finally {
+    for (const c of temps) releaseCanvas(c);
   }
 }
 
@@ -678,7 +742,6 @@ async function runLocalBiRefNet512Fallback(
   const canvas = document.createElement('canvas');
   const srcCanvas = document.createElement('canvas');
   const maskCanvas = document.createElement('canvas');
-  const fullCanvas = document.createElement('canvas');
   let tensor: { dispose?: () => void } | null = null;
 
   try {
@@ -744,18 +807,8 @@ async function runLocalBiRefNet512Fallback(
     }
     mCtx.putImageData(maskImg, 0, 0);
 
-    fullCanvas.width = width;
-    fullCanvas.height = height;
-    const fCtx = fullCanvas.getContext('2d');
-    if (!fCtx) throw new Error('Upscale canvas unavailable.');
-    fCtx.imageSmoothingEnabled = true;
-    fCtx.imageSmoothingQuality = 'high';
-    fCtx.drawImage(maskCanvas, 0, 0, width, height);
+    const alpha = progressiveUpscaleMaskToAlpha(maskCanvas, width, height);
     releaseCanvas(maskCanvas);
-    const fullData = fCtx.getImageData(0, 0, width, height).data;
-
-    const alpha = new Uint8Array(width * height);
-    for (let i = 0; i < width * height; i++) alpha[i] = fullData[i * 4];
     return { alpha, deviceUsed, dtypeUsed };
   } finally {
     try {
@@ -766,7 +819,6 @@ async function runLocalBiRefNet512Fallback(
     releaseCanvas(srcCanvas);
     releaseCanvas(canvas);
     releaseCanvas(maskCanvas);
-    releaseCanvas(fullCanvas);
   }
 }
 
@@ -786,7 +838,6 @@ async function runMediaPipeSelfieFallback(
   const segmenter = await getOrLoadMediaPipeSegmenter();
   const srcCanvas = document.createElement('canvas');
   const maskCanvas = document.createElement('canvas');
-  const fullCanvas = document.createElement('canvas');
   let segResult: ReturnType<MediaPipeSegmenterLike['segment']> | null = null;
 
   try {
@@ -860,17 +911,7 @@ async function runMediaPipeSelfieFallback(
     }
     mCtx.putImageData(maskImg, 0, 0);
 
-    fullCanvas.width = width;
-    fullCanvas.height = height;
-    const fCtx = fullCanvas.getContext('2d');
-    if (!fCtx) throw new Error('Upscale canvas unavailable for MediaPipe.');
-    fCtx.imageSmoothingEnabled = true;
-    fCtx.imageSmoothingQuality = 'high';
-    fCtx.drawImage(maskCanvas, 0, 0, width, height);
-    const fullData = fCtx.getImageData(0, 0, width, height).data;
-
-    const alpha = new Uint8Array(width * height);
-    for (let i = 0; i < width * height; i++) alpha[i] = fullData[i * 4];
+    const alpha = progressiveUpscaleMaskToAlpha(maskCanvas, width, height);
     return { alpha, modelWidth: mw, modelHeight: mh };
   } finally {
     try {
@@ -881,7 +922,6 @@ async function runMediaPipeSelfieFallback(
     }
     releaseCanvas(srcCanvas);
     releaseCanvas(maskCanvas);
-    releaseCanvas(fullCanvas);
   }
 }
 

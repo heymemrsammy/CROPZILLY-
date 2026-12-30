@@ -211,8 +211,9 @@ export function buildFullResCutoutCanvas(
   outCtx.imageSmoothingQuality = 'high';
   outCtx.drawImage(originalImage, 0, 0, fullW, fullH);
 
-  // Upscale smooth alpha mask cleanly and apply it via destination-in
+  // Upscale smooth alpha mask cleanly (progressively when ratio > 1.85x) and apply it via destination-in
   const maskCanvas = document.createElement('canvas');
+  const stepCanvases: HTMLCanvasElement[] = [];
   try {
     maskCanvas.width = safeMaskW;
     maskCanvas.height = safeMaskH;
@@ -230,15 +231,37 @@ export function buildFullResCutoutCanvas(
       }
       mCtx.putImageData(maskImg, 0, 0);
 
+      let sourceCanvas: HTMLCanvasElement = maskCanvas;
+      let cw = safeMaskW;
+      let ch = safeMaskH;
+      const maxStep = 1.85;
+      while (cw * maxStep < fullW || ch * maxStep < fullH) {
+        const nextW = cw * maxStep < fullW ? Math.min(fullW, Math.round(cw * maxStep)) : fullW;
+        const nextH = ch * maxStep < fullH ? Math.min(fullH, Math.round(ch * maxStep)) : fullH;
+        const stepCanvas = document.createElement('canvas');
+        stepCanvas.width = nextW;
+        stepCanvas.height = nextH;
+        const sCtx = stepCanvas.getContext('2d');
+        if (!sCtx) break;
+        sCtx.imageSmoothingEnabled = true;
+        sCtx.imageSmoothingQuality = 'high';
+        sCtx.drawImage(sourceCanvas, 0, 0, nextW, nextH);
+        stepCanvases.push(stepCanvas);
+        sourceCanvas = stepCanvas;
+        cw = nextW;
+        ch = nextH;
+      }
+
       outCtx.save();
       outCtx.globalCompositeOperation = 'destination-in';
       outCtx.imageSmoothingEnabled = true;
       outCtx.imageSmoothingQuality = 'high';
-      outCtx.drawImage(maskCanvas, 0, 0, fullW, fullH);
+      outCtx.drawImage(sourceCanvas, 0, 0, fullW, fullH);
       outCtx.restore();
     }
   } finally {
     releaseCanvas(maskCanvas);
+    for (const sc of stepCanvases) releaseCanvas(sc);
   }
 
   return outCanvas;
