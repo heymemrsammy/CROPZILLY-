@@ -12,6 +12,7 @@ import {
   getOutputMaxSide,
   releaseCanvas,
   scheduleIdleTask,
+  shouldUseMobileBudget,
   yieldNextFrame
 } from '../utils/mobilePerf';
 
@@ -22,6 +23,25 @@ const BIREFNET_SPACE = 'ZhengPeng7/BiRefNet_demo';
 const BIREFNET_SPACE_URL = `https://huggingface.co/spaces/${BIREFNET_SPACE}`;
 const MATTING_HR_WEIGHTS = ['BiRefNet_HR-matting', 'BiRefNet-matting', 'BiRefNet-portrait'];
 const GENERAL_HD_WEIGHTS = ['BiRefNet_HR', 'BiRefNet', 'BiRefNet-V2-DIS5K'];
+
+const BIREFNET_1024_REPO = 'namiklee/birefnet-lite-1024-webgpu';
+const BIREFNET_1024_URL = `https://huggingface.co/${BIREFNET_1024_REPO}`;
+const BIREFNET_1024_SIZE = 1024;
+const BIREFNET_1024_MIN_STORAGE_BUFFERS = 8;
+const BIREFNET_1024_LOAD_TIMEOUT_MS = 90000;
+const BIREFNET_1024_INFERENCE_TIMEOUT_MS = 45000;
+
+export interface WebGpu1024ProbeResult {
+  supported: boolean;
+  reason: string;
+  maxStorageBuffersPerShaderStage?: number;
+}
+
+export interface RunMattingOptions {
+  signal?: AbortSignal;
+  force1024?: boolean;
+  skipCloud?: boolean;
+}
 
 const ORT_VERSION =
   typeof __ORT_VERSION__ !== 'undefined' && __ORT_VERSION__
@@ -146,37 +166,8 @@ function collectImageUrls(data: unknown): string[] {
   return urls;
 }
 
-const HF_NO_REFERRER_HOST_RE = /(?:^|\.)(?:huggingface\.co|hf\.space|hf\.co)$/i;
-
-let hfFetchWrapped = false;
-let nativeFetchRef: typeof fetch | null = null;
-
-function shouldStripReferrer(input: RequestInfo | URL): boolean {
-  try {
-    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    const base = typeof location !== 'undefined' ? location.href : 'https://localhost';
-    return HF_NO_REFERRER_HOST_RE.test(new URL(raw, base).hostname);
-  } catch {
-    return false;
-  }
-}
-
 function noReferrerFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const baseFetch = nativeFetchRef ?? globalThis.fetch.bind(globalThis);
-  return baseFetch(input, { ...init, referrerPolicy: 'no-referrer' });
-}
-
-function ensureNoReferrerFetchForHf(): void {
-  if (hfFetchWrapped || typeof globalThis.fetch !== 'function') return;
-  const orig = globalThis.fetch.bind(globalThis);
-  nativeFetchRef = orig;
-  globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    if (shouldStripReferrer(input)) {
-      return orig(input, { ...init, referrerPolicy: 'no-referrer' });
-    }
-    return orig(input, init);
-  };
-  hfFetchWrapped = true;
+  return fetch(input, { ...init, referrerPolicy: 'no-referrer' });
 }
 
 async function fetchUrlAsBlob(url: string): Promise<Blob> {
@@ -414,7 +405,6 @@ type MediaPipeSegmenterLike = {
 let cachedMediaPipeSegmenterPromise: Promise<MediaPipeSegmenterLike> | null = null;
 
 async function getCloudSession(): Promise<CloudSession> {
-  ensureNoReferrerFetchForHf();
   if (!cachedCloudSessionPromise) {
     cachedCloudSessionPromise = (async () => {
       const client = await withTimeout(
@@ -461,7 +451,6 @@ async function detectPreferredBackend(): Promise<LocalBackend> {
 }
 
 function configureTransformersEnv(transformers: typeof import('@huggingface/transformers')): void {
-  ensureNoReferrerFetchForHf();
   const env = transformers.env as {
     allowLocalModels?: boolean;
     allowRemoteModels?: boolean;
@@ -759,6 +748,298 @@ function extractAlphaBytesFromCutoutRgba(cutoutRgba: Uint8ClampedArray, pixelCou
   return alpha;
 }
 
+let cachedWebGpu1024ProbePromise: Promise<WebGpu1024ProbeResult> | null = null;
+
+function createAbortError(): Error {
+  const err = new Error('Processing cancelled.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  return (err as { name?: string }).name === 'AbortError';
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw createAbortError();
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(createAbortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      cleanup();
+      reject(createAbortError());
+    };
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (err) => {
+        cleanup();
+        reject(err);
+      }
+    );
+  });
+}
+
+/**
+ * Probe WebGPU adapter capability required by namiklee/birefnet-lite-1024-webgpu:
+ * requires navigator.gpu adapter reporting maxStorageBuffersPerShaderStage >= 8.
+ */
+export async function probeWebGpuForBiRefNet1024(): Promise<WebGpu1024ProbeResult> {
+  if (!cachedWebGpu1024ProbePromise) {
+    cachedWebGpu1024ProbePromise = (async (): Promise<WebGpu1024ProbeResult> => {
+      try {
+        const gpu =
+          typeof navigator !== 'undefined'
+            ? (
+                navigator as Navigator & {
+                  gpu?: {
+                    requestAdapter: () => Promise<{
+                      limits?: { maxStorageBuffersPerShaderStage?: number };
+                    } | null>;
+                  };
+                }
+              ).gpu
+            : undefined;
+        if (!gpu || typeof gpu.requestAdapter !== 'function') {
+          return { supported: false, reason: 'WebGPU is not available in this browser' };
+        }
+        const adapter = await withTimeout(gpu.requestAdapter(), 2500, 'WebGPU adapter probe');
+        if (!adapter) {
+          return { supported: false, reason: 'No WebGPU adapter found on this device' };
+        }
+        const maxBuffers = adapter.limits?.maxStorageBuffersPerShaderStage ?? 0;
+        if (maxBuffers < BIREFNET_1024_MIN_STORAGE_BUFFERS) {
+          return {
+            supported: false,
+            reason: `WebGPU adapter reports maxStorageBuffersPerShaderStage=${maxBuffers} (requires >= ${BIREFNET_1024_MIN_STORAGE_BUFFERS})`,
+            maxStorageBuffersPerShaderStage: maxBuffers
+          };
+        }
+        return {
+          supported: true,
+          reason: `WebGPU ready (maxStorageBuffersPerShaderStage=${maxBuffers})`,
+          maxStorageBuffersPerShaderStage: maxBuffers
+        };
+      } catch (err) {
+        return {
+          supported: false,
+          reason: `WebGPU check failed: ${formatErrorMessage(err)}`
+        };
+      }
+    })();
+  }
+  return cachedWebGpu1024ProbePromise;
+}
+
+async function releaseCachedLocal512Model(): Promise<void> {
+  if (!cachedLocalModelPromise) return;
+  const pending = cachedLocalModelPromise;
+  cachedLocalModelPromise = null;
+  try {
+    const bundle = await pending;
+    const disposable = bundle.model as { dispose?: () => Promise<void> | void };
+    await disposable.dispose?.();
+  } catch {
+    /* ignore cleanup errors */
+  }
+}
+
+/**
+ * Run namiklee/birefnet-lite-1024-webgpu strictly per its model card:
+ * - AutoModel.from_pretrained('namiklee/birefnet-lite-1024-webgpu', { device: 'webgpu', dtype: 'fp32', model_file_name: 'model_fp16' })
+ * - Input: 1024x1024, rescale 1/255, ImageNet mean/std normalization, float32 [1,3,1024,1024]
+ * - Output: logits -> always apply sigmoid
+ * - Only one BiRefNet graph resident at a time; disposes tensors and model in finally.
+ */
+async function runLocalBiRefNet1024WebGpu(
+  origRgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  onStage?: (progress: StudioProgress) => void,
+  signal?: AbortSignal
+): Promise<{ alpha: Uint8Array }> {
+  throwIfAborted(signal);
+  onStage?.({
+    stage: 'extracting',
+    label: 'Loading BiRefNet 1024 (on-device WebGPU)...',
+    detail: 'Preparing high-detail hair cutout (1024×1024)',
+    percent: 2
+  });
+
+  await releaseCachedLocal512Model();
+  throwIfAborted(signal);
+
+  const transformers = await raceWithAbort(import('@huggingface/transformers'), signal);
+  configureTransformersEnv(transformers);
+  const { AutoModel } = transformers;
+
+  const size = BIREFNET_1024_SIZE;
+  const plane = size * size;
+  const canvas = document.createElement('canvas');
+  const srcCanvas = document.createElement('canvas');
+  const maskCanvas = document.createElement('canvas');
+  type BiRefNet1024Output = Record<string, { data: ArrayLike<number>; dispose?: () => void }>;
+  type BiRefNet1024Model = ((inputs: Record<string, unknown>) => Promise<BiRefNet1024Output>) & {
+    dispose?: () => Promise<void> | void;
+  };
+  let model: BiRefNet1024Model | null = null;
+  let inputTensor: { dispose?: () => void } | null = null;
+  let outputTensor: { data: ArrayLike<number>; dispose?: () => void } | null = null;
+
+  try {
+    const fileProgress = new Map<string, number>();
+    const modelPromise = AutoModel.from_pretrained(BIREFNET_1024_REPO, {
+      device: 'webgpu',
+      dtype: 'fp32', // file is already fp16; prevents appending a dtype suffix
+      model_file_name: 'model_fp16',
+      progress_callback: (evt: { status?: string; file?: string; progress?: number }) => {
+        if (signal?.aborted) return;
+        if (typeof evt?.progress === 'number' && Number.isFinite(evt.progress)) {
+          fileProgress.set(evt.file || 'model', Math.max(0, Math.min(100, evt.progress)));
+          let sum = 0;
+          fileProgress.forEach((v) => { sum += v; });
+          const avg = Math.round(sum / Math.max(1, fileProgress.size));
+          const pct = Math.min(82, Math.max(4, Math.round(avg * 0.8)));
+          onStage?.({
+            stage: 'extracting',
+            label: 'Downloading better hair model (on-device)...',
+            detail: `${evt.file ? evt.file.split('/').pop() : 'model_fp16.onnx'} • ${avg}%`,
+            percent: pct
+          });
+        }
+      }
+    } as Record<string, unknown>);
+
+    const loadedModel = (await raceWithAbort(
+      withTimeout(modelPromise, BIREFNET_1024_LOAD_TIMEOUT_MS, 'BiRefNet 1024 WebGPU load'),
+      signal
+    )) as unknown as BiRefNet1024Model;
+    model = loadedModel;
+
+    throwIfAborted(signal);
+    onStage?.({
+      stage: 'extracting',
+      label: 'Running BiRefNet 1024 (on-device WebGPU)...',
+      detail: 'Tracing fine hair strands at 1024×1024',
+      percent: 86
+    });
+    await yieldNextFrame();
+
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D unavailable for BiRefNet 1024.');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    srcCanvas.width = width;
+    srcCanvas.height = height;
+    const sCtx = srcCanvas.getContext('2d');
+    if (!sCtx) throw new Error('Source canvas unavailable for BiRefNet 1024.');
+    sCtx.putImageData(new ImageData(new Uint8ClampedArray(origRgba), width, height), 0, 0);
+    ctx.drawImage(srcCanvas, 0, 0, size, size);
+    releaseCanvas(srcCanvas);
+
+    const img1024 = ctx.getImageData(0, 0, size, size).data;
+    releaseCanvas(canvas);
+    await yieldNextFrame();
+    throwIfAborted(signal);
+
+    // Exact preprocessing from preprocessor_config.json: rescale 1/255 + ImageNet mean/std
+    const mean = [0.485, 0.456, 0.406];
+    const std = [0.229, 0.224, 0.225];
+    const inputData = new Float32Array(3 * plane);
+    for (let i = 0; i < plane; i++) {
+      const p = i * 4;
+      inputData[i] = (img1024[p] / 255 - mean[0]) / std[0];
+      inputData[plane + i] = (img1024[p + 1] / 255 - mean[1]) / std[1];
+      inputData[plane * 2 + i] = (img1024[p + 2] / 255 - mean[2]) / std[2];
+    }
+
+    await yieldNextFrame();
+    throwIfAborted(signal);
+
+    const tensorObj = new transformers.Tensor('float32', inputData, [1, 3, size, size]);
+    inputTensor = tensorObj as unknown as { dispose?: () => void };
+
+    const outputs = await raceWithAbort(
+      withTimeout(
+        loadedModel({ input_image: tensorObj }),
+        BIREFNET_1024_INFERENCE_TIMEOUT_MS,
+        'BiRefNet 1024 WebGPU inference'
+      ),
+      signal
+    );
+    throwIfAborted(signal);
+
+    const firstKey = Object.keys(outputs)[0];
+    outputTensor = outputs[firstKey];
+    const raw = outputTensor?.data;
+    if (!raw || raw.length < plane) {
+      throw new Error('BiRefNet 1024 WebGPU returned empty output.');
+    }
+
+    onStage?.({
+      stage: 'rendering',
+      label: 'Rendering high-detail cutout...',
+      detail: 'Applying sigmoid logits at 1024×1024',
+      percent: 94
+    });
+    await yieldNextFrame();
+
+    // Model card explicitly requires applying sigmoid to raw logits output
+    maskCanvas.width = size;
+    maskCanvas.height = size;
+    const mCtx = maskCanvas.getContext('2d');
+    if (!mCtx) throw new Error('Mask canvas unavailable for BiRefNet 1024.');
+    const maskImg = mCtx.createImageData(size, size);
+    for (let i = 0; i < plane; i++) {
+      const logit = Number(raw[i]);
+      const prob = logit >= 0 ? 1 / (1 + Math.exp(-logit)) : Math.exp(logit) / (1 + Math.exp(logit));
+      const b = Math.max(0, Math.min(255, Math.round(prob * 255)));
+      const p = i * 4;
+      maskImg.data[p] = b;
+      maskImg.data[p + 1] = b;
+      maskImg.data[p + 2] = b;
+      maskImg.data[p + 3] = 255;
+    }
+    mCtx.putImageData(maskImg, 0, 0);
+
+    const alpha = progressiveUpscaleMaskToAlpha(maskCanvas, width, height);
+    releaseCanvas(maskCanvas);
+    return { alpha };
+  } finally {
+    try {
+      inputTensor?.dispose?.();
+    } catch {
+      /* ignore tensor dispose errors */
+    }
+    try {
+      outputTensor?.dispose?.();
+    } catch {
+      /* ignore output dispose errors */
+    }
+    try {
+      await model?.dispose?.();
+    } catch {
+      /* ignore model dispose errors */
+    }
+    releaseCanvas(srcCanvas);
+    releaseCanvas(canvas);
+    releaseCanvas(maskCanvas);
+  }
+}
+
 async function runLocalBiRefNet512Fallback(
   origRgba: Uint8ClampedArray,
   width: number,
@@ -965,13 +1246,18 @@ async function runMediaPipeSelfieFallback(
 export async function runMattingHR(
   originalFile: File | Blob,
   exifFixedImage: HTMLImageElement,
-  onStage?: (progress: StudioProgress) => void
+  onStage?: (progress: StudioProgress) => void,
+  options?: RunMattingOptions
 ): Promise<CutoutData> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
+
   const origW = exifFixedImage.naturalWidth || exifFixedImage.width;
   const origH = exifFixedImage.naturalHeight || exifFixedImage.height;
   if (!origW || !origH) throw new Error('Invalid image dimensions.');
 
   await yieldNextFrame();
+  throwIfAborted(signal);
 
   // Cap output resolution at 1600px max side on mobile while keeping full resolution on desktop.
   const outputDims = computeConstrainedDimensions(origW, origH, getOutputMaxSide());
@@ -986,112 +1272,222 @@ export async function runMattingHR(
 
   const start = performance.now();
   const errors: string[] = [];
+  const skippedHigherEngines: string[] = [];
 
-  try {
-    const cloudCall = callBiRefNetSpace(
-      uploadBlob,
-      MATTING_HR_WEIGHTS,
-      'Matting-HR (Cloud)',
-      onStage,
-      CLOUD_PREDICT_TIMEOUT_MS
-    );
-    const cloudRes = IS_PROD
-      ? await withTimeout(cloudCall, CLOUD_PREDICT_TIMEOUT_MS, 'Cloud Space metadata/inference')
-      : await cloudCall;
+  // 1. Cloud HD (skipped only when user taps mobile "Better hair" upgrade button)
+  if (options?.skipCloud) {
+    skippedHigherEngines.push('Cloud HD: skipped (user requested on-device BiRefNet 1024)');
+  } else {
+    try {
+      const cloudCall = callBiRefNetSpace(
+        uploadBlob,
+        MATTING_HR_WEIGHTS,
+        'Matting-HR (Cloud)',
+        onStage,
+        CLOUD_PREDICT_TIMEOUT_MS
+      );
+      const cloudRes = IS_PROD
+        ? await raceWithAbort(
+            withTimeout(cloudCall, CLOUD_PREDICT_TIMEOUT_MS, 'Cloud Space metadata/inference'),
+            signal
+          )
+        : await raceWithAbort(cloudCall, signal);
 
-    onStage?.({
-      stage: 'rendering',
-      label: 'Reading raw model PNG...',
-      detail: 'No post-processing applied'
-    });
+      throwIfAborted(signal);
+      onStage?.({
+        stage: 'rendering',
+        label: 'Reading raw model PNG...',
+        detail: 'No post-processing applied'
+      });
 
-    const cutoutImg = await loadBlobAsImage(cloudRes.blob);
-    const returnedW = cutoutImg.naturalWidth || cutoutImg.width;
-    const returnedH = cutoutImg.naturalHeight || cutoutImg.height;
-    const resizedToMatchInput = returnedW !== width || returnedH !== height;
-    const dimensionMismatchWarning = resizedToMatchInput && !prepared.wasDownscaled && !outputDims.scaled
-      ? `Server returned ${returnedW}×${returnedH} but uploaded photo is ${width}×${height} (check EXIF rotation or Space resize).`
-      : null;
+      const cutoutImg = await loadBlobAsImage(cloudRes.blob);
+      const returnedW = cutoutImg.naturalWidth || cutoutImg.width;
+      const returnedH = cutoutImg.naturalHeight || cutoutImg.height;
+      const resizedToMatchInput = returnedW !== width || returnedH !== height;
+      const dimensionMismatchWarning = resizedToMatchInput && !prepared.wasDownscaled && !outputDims.scaled
+        ? `Server returned ${returnedW}×${returnedH} but uploaded photo is ${width}×${height} (check EXIF rotation or Space resize).`
+        : null;
 
-    if (dimensionMismatchWarning) {
-      console.warn('[BiRefNet Debug]', dimensionMismatchWarning);
+      if (dimensionMismatchWarning) {
+        console.warn('[BiRefNet Debug]', dimensionMismatchWarning);
+      }
+
+      const serverCutoutRgba = extractImagePixels(cutoutImg, width, height);
+      const mattingAlpha = extractAlphaBytesFromCutoutRgba(serverCutoutRgba, width * height);
+      const useServerDecontaminatedRgb = !prepared.wasDownscaled && !outputDims.scaled && !resizedToMatchInput;
+      const modelCutoutRgba = useServerDecontaminatedRgb ? serverCutoutRgba : null;
+      const hairRegionMask = computeHairRegionMask(mattingAlpha, width, height);
+      const counts = countSoftAlphaPixels(mattingAlpha, hairRegionMask, width, height);
+
+      const debugInfo: CutoutDebugInfo = {
+        space: BIREFNET_SPACE,
+        endpoint: cloudRes.endpointName,
+        weightsFile: cloudRes.weightUsed,
+        resolutionRequested: cloudRes.resolutionRequested || '(empty → Space default)',
+        resolutionEffective: cloudRes.resolutionEffective,
+        usedFallback: false,
+        fallbackReason: null,
+        engineUsed: 'Cloud HD',
+        skippedHigherEngines: [],
+        uploadedFile: {
+          name: fileName,
+          type: uploadBlob.type || 'unknown',
+          sizeBytes: uploadBlob.size,
+          width: prepared.width,
+          height: prepared.height,
+          sentUnmodifiedOriginal: !prepared.wasDownscaled
+        },
+        returnedImage: {
+          url: cloudRes.chosenUrl,
+          allUrls: cloudRes.allUrls,
+          chosenIndex: cloudRes.chosenIndex,
+          width: returnedW,
+          height: returnedH,
+          mimeType: cloudRes.blob.type || 'unknown',
+          sizeBytes: cloudRes.blob.size,
+          hasTransparency: cloudRes.hasTransparency,
+          resizedToMatchInput
+        },
+        rawResponseJson: cloudRes.rawResponseJson,
+        hairSoftAlphaCount: counts.hairSoftAlphaCount,
+        hairRegionPixels: counts.hairRegionPixels,
+        fullSoftAlphaCount: counts.fullSoftAlphaCount,
+        usedModelDecontaminatedRgb: useServerDecontaminatedRgb,
+        dimensionMismatchWarning
+      };
+
+      console.log('[BiRefNet Debug] Final Matting-HR summary:', debugInfo);
+
+      return {
+        origRgba,
+        modelCutoutRgba,
+        rawMaskPngBlob: cloudRes.blob,
+        mattingAlpha,
+        generalAlpha: null,
+        combinedAlpha: null,
+        hairRegionMask,
+        width,
+        height,
+        mattingEngineLabel:
+          cloudRes.weightUsed === 'BiRefNet_HR-matting'
+            ? 'Matting-HR (Cloud)'
+            : `${cloudRes.weightUsed} (Cloud)`,
+        generalEngineLabel: null,
+        usedLocalFallback: false,
+        inferenceTimeMs: Math.round(performance.now() - start),
+        debugInfo
+      };
+    } catch (err) {
+      if (isAbortError(err)) throw err;
+      const msg = formatErrorMessage(err);
+      logAiDebugError('cloud-matting-hr-fallback', err, BIREFNET_SPACE_URL);
+      console.warn('[BiRefNet Debug] Matting-HR cloud failed, trying on-device engines:', msg);
+      errors.push(`Cloud HD: ${msg}`);
+      skippedHigherEngines.push(`Cloud HD: ${msg}`);
     }
-
-    // Scale the returned cutout alpha cleanly to working preview dimensions.
-    // Only reuse server RGB when neither input nor output was scaled; otherwise
-    // keep null so compositing masks the crisp, untouched original uploaded pixels.
-    const serverCutoutRgba = extractImagePixels(cutoutImg, width, height);
-    const mattingAlpha = extractAlphaBytesFromCutoutRgba(serverCutoutRgba, width * height);
-    const useServerDecontaminatedRgb = !prepared.wasDownscaled && !outputDims.scaled && !resizedToMatchInput;
-    const modelCutoutRgba = useServerDecontaminatedRgb ? serverCutoutRgba : null;
-    const hairRegionMask = computeHairRegionMask(mattingAlpha, width, height);
-    const counts = countSoftAlphaPixels(mattingAlpha, hairRegionMask, width, height);
-
-    const debugInfo: CutoutDebugInfo = {
-      space: BIREFNET_SPACE,
-      endpoint: cloudRes.endpointName,
-      weightsFile: cloudRes.weightUsed,
-      resolutionRequested: cloudRes.resolutionRequested || '(empty → Space default)',
-      resolutionEffective: cloudRes.resolutionEffective,
-      usedFallback: false,
-      fallbackReason: null,
-      uploadedFile: {
-        name: fileName,
-        type: uploadBlob.type || 'unknown',
-        sizeBytes: uploadBlob.size,
-        width: prepared.width,
-        height: prepared.height,
-        sentUnmodifiedOriginal: !prepared.wasDownscaled
-      },
-      returnedImage: {
-        url: cloudRes.chosenUrl,
-        allUrls: cloudRes.allUrls,
-        chosenIndex: cloudRes.chosenIndex,
-        width: returnedW,
-        height: returnedH,
-        mimeType: cloudRes.blob.type || 'unknown',
-        sizeBytes: cloudRes.blob.size,
-        hasTransparency: cloudRes.hasTransparency,
-        resizedToMatchInput
-      },
-      rawResponseJson: cloudRes.rawResponseJson,
-      hairSoftAlphaCount: counts.hairSoftAlphaCount,
-      hairRegionPixels: counts.hairRegionPixels,
-      fullSoftAlphaCount: counts.fullSoftAlphaCount,
-      usedModelDecontaminatedRgb: useServerDecontaminatedRgb,
-      dimensionMismatchWarning
-    };
-
-    console.log('[BiRefNet Debug] Final Matting-HR summary:', debugInfo);
-
-    return {
-      origRgba,
-      modelCutoutRgba,
-      rawMaskPngBlob: cloudRes.blob,
-      mattingAlpha,
-      generalAlpha: null,
-      combinedAlpha: null,
-      hairRegionMask,
-      width,
-      height,
-      mattingEngineLabel:
-        cloudRes.weightUsed === 'BiRefNet_HR-matting'
-          ? 'Matting-HR (Cloud)'
-          : `${cloudRes.weightUsed} (Cloud)`,
-      generalEngineLabel: null,
-      usedLocalFallback: false,
-      inferenceTimeMs: Math.round(performance.now() - start),
-      debugInfo
-    };
-  } catch (err) {
-    const msg = formatErrorMessage(err);
-    logAiDebugError('cloud-matting-hr-fallback', err, BIREFNET_SPACE_URL);
-    console.warn('[BiRefNet Debug] Matting-HR cloud failed, falling back to local BiRefNet 512:', msg);
-    errors.push(`Matting-HR cloud: ${msg}`);
   }
 
+  // 2. BiRefNet 1024 (WebGPU only; auto on desktop, opt-in via button on mobile)
+  const isMobile = shouldUseMobileBudget();
+  const webGpuProbe = await probeWebGpuForBiRefNet1024();
+  throwIfAborted(signal);
+
+  const shouldAttempt1024 = webGpuProbe.supported && (!isMobile || Boolean(options?.force1024));
+  if (!webGpuProbe.supported) {
+    skippedHigherEngines.push(`BiRefNet 1024 (WebGPU): skipped — ${webGpuProbe.reason}`);
+  } else if (isMobile && !options?.force1024) {
+    skippedHigherEngines.push('BiRefNet 1024 (WebGPU): skipped on mobile — tap "Better hair (large download)" to load');
+  }
+
+  if (shouldAttempt1024) {
+    try {
+      const res1024 = await runLocalBiRefNet1024WebGpu(origRgba, width, height, onStage, signal);
+      throwIfAborted(signal);
+      const hairRegionMask = computeHairRegionMask(res1024.alpha, width, height);
+      const counts = countSoftAlphaPixels(res1024.alpha, hairRegionMask, width, height);
+      const rawMaskPngBlob = await encodeAlphaAsLosslessPng(res1024.alpha, width, height);
+
+      const debugInfo: CutoutDebugInfo = {
+        space: `${BIREFNET_1024_REPO} (LOCAL WEBGPU)`,
+        endpoint: 'AutoModel.from_pretrained (browser WebGPU)',
+        weightsFile: `${BIREFNET_1024_REPO}/onnx/model_fp16.onnx`,
+        resolutionRequested: '1024x1024',
+        resolutionEffective: '1024x1024 (upscaled to original photo size)',
+        usedFallback: true,
+        fallbackReason: skippedHigherEngines.length > 0 ? skippedHigherEngines.join(' | ') : null,
+        engineUsed: 'BiRefNet 1024 (WebGPU)',
+        skippedHigherEngines,
+        uploadedFile: {
+          name: fileName,
+          type: uploadBlob.type || 'unknown',
+          sizeBytes: uploadBlob.size,
+          width,
+          height,
+          sentUnmodifiedOriginal: true
+        },
+        returnedImage: {
+          url: '(local in-browser WebGPU tensor)',
+          allUrls: [],
+          chosenIndex: 0,
+          width: 1024,
+          height: 1024,
+          mimeType: 'image/png',
+          sizeBytes: rawMaskPngBlob?.size ?? 0,
+          hasTransparency: true,
+          resizedToMatchInput: width !== 1024 || height !== 1024
+        },
+        rawResponseJson: safeJsonStringify({
+          engine: 'birefnet-1024-webgpu',
+          repo: BIREFNET_1024_REPO,
+          skippedHigherEngines,
+          rawOutputSize: '1024x1024'
+        }),
+        hairSoftAlphaCount: counts.hairSoftAlphaCount,
+        hairRegionPixels: counts.hairRegionPixels,
+        fullSoftAlphaCount: counts.fullSoftAlphaCount,
+        usedModelDecontaminatedRgb: false,
+        dimensionMismatchWarning: null
+      };
+
+      console.log('[BiRefNet Debug] BiRefNet 1024 WebGPU summary:', debugInfo);
+
+      return {
+        origRgba,
+        modelCutoutRgba: null,
+        rawMaskPngBlob,
+        mattingAlpha: res1024.alpha,
+        generalAlpha: null,
+        combinedAlpha: null,
+        hairRegionMask,
+        width,
+        height,
+        mattingEngineLabel: 'BiRefNet 1024 (WebGPU)',
+        generalEngineLabel: null,
+        usedLocalFallback: true,
+        inferenceTimeMs: Math.round(performance.now() - start),
+        debugInfo
+      };
+    } catch (err1024) {
+      if (isAbortError(err1024)) throw err1024;
+      const msg1024 = formatErrorMessage(err1024);
+      logAiDebugError(
+        'birefnet-1024-webgpu-failed',
+        err1024,
+        `${BIREFNET_1024_URL}/resolve/main/onnx/model_fp16.onnx (wasm: ${ORT_WASM_CDN_BASE})`
+      );
+      errors.push(`BiRefNet 1024 WebGPU: ${msg1024}`);
+      skippedHigherEngines.push(`BiRefNet 1024 (WebGPU): failed — ${msg1024}`);
+      if (options?.force1024) {
+        throw err1024;
+      }
+    }
+  }
+
+  // 3. BiRefNet 512 (on-device)
+  throwIfAborted(signal);
   try {
     const fallback = await runLocalBiRefNet512Fallback(origRgba, width, height, onStage);
+    throwIfAborted(signal);
     const hairRegionMask = computeHairRegionMask(fallback.alpha, width, height);
     const counts = countSoftAlphaPixels(fallback.alpha, hairRegionMask, width, height);
     const rawMaskPngBlob = await encodeAlphaAsLosslessPng(fallback.alpha, width, height);
@@ -1104,6 +1500,8 @@ export async function runMattingHR(
       resolutionEffective: '512x512 (upscaled to original photo size)',
       usedFallback: true,
       fallbackReason: errors.join(' | '),
+      engineUsed: `BiRefNet 512 (${fallback.deviceUsed.toUpperCase()})`,
+      skippedHigherEngines,
       uploadedFile: {
         name: fileName,
         type: uploadBlob.type || 'unknown',
@@ -1126,6 +1524,7 @@ export async function runMattingHR(
       rawResponseJson: safeJsonStringify({
         fallback: true,
         cloudError: errors.join(' | '),
+        skippedHigherEngines,
         localModel: 'camclo/birefnet-lite-512',
         device: fallback.deviceUsed,
         dtype: fallback.dtypeUsed,
@@ -1158,16 +1557,22 @@ export async function runMattingHR(
       debugInfo
     };
   } catch (fallbackErr) {
+    if (isAbortError(fallbackErr)) throw fallbackErr;
+    const msg512 = formatErrorMessage(fallbackErr);
     logAiDebugError(
       'birefnet-512-fallback-failed',
       fallbackErr,
       `https://huggingface.co/camclo/birefnet-lite-512 (wasm: ${ORT_WASM_CDN_BASE})`
     );
-    errors.push(`BiRefNet 512 fallback: ${formatErrorMessage(fallbackErr)}`);
+    errors.push(`BiRefNet 512 fallback: ${msg512}`);
+    skippedHigherEngines.push(`BiRefNet 512: failed — ${msg512}`);
   }
 
+  // 4. MediaPipe Selfie Segmenter (last resort)
+  throwIfAborted(signal);
   try {
     const mp = await runMediaPipeSelfieFallback(origRgba, width, height, onStage);
+    throwIfAborted(signal);
     const hairRegionMask = computeHairRegionMask(mp.alpha, width, height);
     const counts = countSoftAlphaPixels(mp.alpha, hairRegionMask, width, height);
     const rawMaskPngBlob = await encodeAlphaAsLosslessPng(mp.alpha, width, height);
@@ -1180,6 +1585,8 @@ export async function runMattingHR(
       resolutionEffective: `${mp.modelWidth}x${mp.modelHeight} (upscaled to original photo size)`,
       usedFallback: true,
       fallbackReason: errors.join(' | '),
+      engineUsed: 'MediaPipe Selfie Segmenter (last resort)',
+      skippedHigherEngines,
       uploadedFile: {
         name: fileName,
         type: uploadBlob.type || 'unknown',
@@ -1202,6 +1609,7 @@ export async function runMattingHR(
       rawResponseJson: safeJsonStringify({
         fallback: true,
         backupEngine: 'mediapipe-selfie-segmenter',
+        skippedHigherEngines,
         errors
       }),
       hairSoftAlphaCount: counts.hairSoftAlphaCount,
@@ -1228,6 +1636,7 @@ export async function runMattingHR(
       debugInfo
     };
   } catch (mpErr) {
+    if (isAbortError(mpErr)) throw mpErr;
     logAiDebugError(
       'mediapipe-selfie-backup-failed',
       mpErr,
@@ -1236,6 +1645,19 @@ export async function runMattingHR(
     errors.push(`MediaPipe fallback: ${formatErrorMessage(mpErr)}`);
     throw new Error(`Background removal failed. ${errors.join(' | ')}`);
   }
+}
+
+export async function runBiRefNet1024Upgrade(
+  originalFile: File | Blob,
+  exifFixedImage: HTMLImageElement,
+  onStage?: (progress: StudioProgress) => void,
+  signal?: AbortSignal
+): Promise<CutoutData> {
+  return runMattingHR(originalFile, exifFixedImage, onStage, {
+    signal,
+    force1024: true,
+    skipCloud: true
+  });
 }
 
 export async function runGeneralHD(

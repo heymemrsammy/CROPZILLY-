@@ -69,6 +69,8 @@ export interface CutoutDebugInfo {
   resolutionEffective: string;
   usedFallback: boolean;
   fallbackReason: string | null;
+  engineUsed?: string;
+  skippedHigherEngines?: string[];
   uploadedFile: {
     name: string;
     type: string;

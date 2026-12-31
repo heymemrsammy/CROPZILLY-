@@ -155,10 +155,17 @@ import {
   type PreviewCountOption,
   type StudioGradientConfig
 } from './utils/backgroundStudio';
-import { prewarmBgRemoval, runGeneralHD, runMattingHR } from './services/cloudBgRemoval';
+import {
+  prewarmBgRemoval,
+  probeWebGpuForBiRefNet1024,
+  runBiRefNet1024Upgrade,
+  runGeneralHD,
+  runMattingHR
+} from './services/cloudBgRemoval';
 import {
   releaseCanvas,
   resolveSourceDimensionsForOutput,
+  shouldUseMobileBudget,
   yieldNextFrame
 } from './utils/mobilePerf';
 import {
@@ -572,9 +579,19 @@ export function App() {
     }
   }, [theme]);
 
-  // Quietly pre-warm the background removal session after initial UI paint
+  const [webGpu1024Supported, setWebGpu1024Supported] = useState(false);
+
+  // Quietly pre-warm the background removal session and probe WebGPU 1024 capability
   useEffect(() => {
-    return prewarmBgRemoval();
+    let active = true;
+    probeWebGpuForBiRefNet1024().then((res) => {
+      if (active) setWebGpu1024Supported(res.supported);
+    });
+    const cleanup = prewarmBgRemoval();
+    return () => {
+      active = false;
+      cleanup?.();
+    };
   }, []);
 
   // Save ONLY last colour, size, and KB choice in localStorage (never photos)
@@ -1082,9 +1099,12 @@ export function App() {
   );
 
   const processingTokenRef = useRef(0);
+  const processingAbortRef = useRef<AbortController | null>(null);
 
   const handleCancelProcessing = useCallback(() => {
     processingTokenRef.current += 1;
+    processingAbortRef.current?.abort();
+    processingAbortRef.current = null;
     setIsProcessing(false);
     setIsRunningMaxQuality(false);
     setProgress(null);
@@ -1092,15 +1112,23 @@ export function App() {
 
   const executeMattingHR = useCallback(async (file: File | Blob, imgEl: HTMLImageElement, presetOverride?: PresetSizeId) => {
     const token = ++processingTokenRef.current;
+    processingAbortRef.current?.abort();
+    const controller = new AbortController();
+    processingAbortRef.current = controller;
     const effectivePreset = presetOverride ?? selectedPreset;
     setIsProcessing(true);
     setCloudError(null);
     setProgress({ stage: 'uploading', label: 'Working...' });
     await yieldNextFrame();
     try {
-      const result = await runMattingHR(file, imgEl, (stage) => {
-        if (processingTokenRef.current === token) setProgress(stage);
-      });
+      const result = await runMattingHR(
+        file,
+        imgEl,
+        (stage) => {
+          if (processingTokenRef.current === token) setProgress(stage);
+        },
+        { signal: controller.signal }
+      );
       if (processingTokenRef.current !== token) return;
       const emptyDelta = new Int16Array(result.width * result.height);
       manualDeltaRef.current = emptyDelta;
@@ -1120,6 +1148,7 @@ export function App() {
       setSavedAfterLastEdit(false);
     } catch (err) {
       if (processingTokenRef.current !== token) return;
+      if (err instanceof Error && err.name === 'AbortError') return;
       if (isQuotaOrRateLimitError(err)) {
         setHdLimitReached(true);
         setHdLimitBannerDismissed(false);
@@ -1128,12 +1157,66 @@ export function App() {
         setCloudError(err instanceof Error ? err.message : String(err));
       }
     } finally {
+      if (processingAbortRef.current === controller) {
+        processingAbortRef.current = null;
+      }
       if (processingTokenRef.current === token) {
         setIsProcessing(false);
         setProgress(null);
       }
     }
   }, [selectedPreset, customWidth, customHeight, customUnit, activeUkPreset?.noManualCrop]);
+
+  const handleRunBetterHair1024 = useCallback(async () => {
+    if (!originalFile || !originalImage || isProcessing || isRunningMaxQuality || !webGpu1024Supported) return;
+    const token = ++processingTokenRef.current;
+    processingAbortRef.current?.abort();
+    const controller = new AbortController();
+    processingAbortRef.current = controller;
+    setIsProcessing(true);
+    setCloudError(null);
+    setProgress({
+      stage: 'extracting',
+      label: 'Loading BiRefNet 1024 (on-device WebGPU)...',
+      detail: 'Preparing high-detail hair cutout (1024×1024)',
+      percent: 2
+    });
+    await yieldNextFrame();
+    try {
+      const result = await runBiRefNet1024Upgrade(
+        originalFile,
+        originalImage,
+        (stage) => {
+          if (processingTokenRef.current === token) setProgress(stage);
+        },
+        controller.signal
+      );
+      if (processingTokenRef.current !== token) return;
+      const emptyDelta = new Int16Array(result.width * result.height);
+      manualDeltaRef.current = emptyDelta;
+      setUndoStack([new Int16Array(emptyDelta)]);
+      setRedoStack([]);
+      setCutoutData(result);
+      setMaskView('matting');
+      setComparisonMode('after');
+      setDeltaVersion((v) => v + 1);
+      setSavedAfterLastEdit(false);
+    } catch (err) {
+      if (processingTokenRef.current !== token) return;
+      // Keep the existing cutout silently without showing an error banner on cancel/timeout/failure.
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        console.warn('[Cropzilly AI Debug] BiRefNet 1024 opt-in upgrade skipped; keeping existing cutout:', err);
+      }
+    } finally {
+      if (processingAbortRef.current === controller) {
+        processingAbortRef.current = null;
+      }
+      if (processingTokenRef.current === token) {
+        setIsProcessing(false);
+        setProgress(null);
+      }
+    }
+  }, [originalFile, originalImage, isProcessing, isRunningMaxQuality, webGpu1024Supported]);
 
   const handleRunMaxQuality = useCallback(async () => {
     if (!originalFile || !cutoutData || isRunningMaxQuality || hdLimitReached) return;
@@ -2903,6 +2986,15 @@ export function App() {
               cloudError={cloudError}
               onRetryCloud={() => { if (originalFile && originalImage) executeMattingHR(originalFile, originalImage); }}
               onCancelProcessing={handleCancelProcessing}
+              showBetterHairBtn={Boolean(
+                shouldUseMobileBudget() &&
+                  webGpu1024Supported &&
+                  cutoutData &&
+                  !isProcessing &&
+                  !cutoutData.debugInfo.engineUsed?.includes('Cloud HD') &&
+                  !cutoutData.debugInfo.engineUsed?.includes('1024')
+              )}
+              onRunBetterHair={handleRunBetterHair1024}
               onRequestUpload={() => hiddenFileInputRef.current?.click()}
               onDownloadRawMask={handleDownloadRawMask}
               photoAdjust={photoAdjust}

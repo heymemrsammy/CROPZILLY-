@@ -173,6 +173,8 @@ interface StudioCanvasProps {
   hdLimitReached?: boolean;
   hdLimitNoticeVisible?: boolean;
   onDismissHdLimitNotice?: () => void;
+  showBetterHairBtn?: boolean;
+  onRunBetterHair?: () => void;
 }
 
 const HAIR_PARTICLES: { left: string; top: string; size: string; delay: string }[] = [
@@ -259,7 +261,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   floatingToolBarOpen = false,
   hdLimitReached = false,
   hdLimitNoticeVisible = false,
-  onDismissHdLimitNotice
+  onDismissHdLimitNotice,
+  showBetterHairBtn = false,
+  onRunBetterHair
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1242,8 +1246,11 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   previewBoxRef.current = previewBox;
   const borderPadPx = !showLiveTemplateFrame && border.style !== 'none' && border.widthPx > 0 ? Math.max(1, Math.round(border.widthPx * 0.75)) : 0;
 
-  const rotatingMessage = getRotatingProcessingMessage(elapsedProcessingMs, overlayState.isNearEnd);
-  const showCancelButton = shouldShowProcessingCancel(elapsedProcessingMs);
+  const is1024Active = /1024|better hair/i.test(`${progress?.label ?? ''} ${progress?.detail ?? ''}`);
+  const rotatingMessage = is1024Active && progress?.label
+    ? progress.label
+    : getRotatingProcessingMessage(elapsedProcessingMs, overlayState.isNearEnd);
+  const showCancelButton = shouldShowProcessingCancel(elapsedProcessingMs) || is1024Active;
 
   const activeEngineText = cutoutData
     ? maskView === 'general' && cutoutData.generalEngineLabel
@@ -1324,6 +1331,20 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                 <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 <span className="sm:hidden">{hdLimitReached ? 'HD limit' : isRunningMaxQuality ? '...' : 'HD'}</span>
                 <span className="hidden sm:inline">{hdLimitReached ? 'HD limit reached' : isRunningMaxQuality ? 'Running...' : 'Max Quality (HD)'}</span>
+              </button>
+            )}
+
+            {cutoutData && showBetterHairBtn && onRunBetterHair && (
+              <button
+                type="button"
+                data-testid="better-hair-1024-btn"
+                disabled={isRunningMaxQuality || isProcessing}
+                onClick={onRunBetterHair}
+                title="Download and run BiRefNet 1024 on-device with WebGPU (~110 MB)"
+                className="px-2 py-1 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed transition-all duration-200 ease-out active:scale-95"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Better hair (large download)</span>
               </button>
             )}
 
@@ -1997,6 +2018,29 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               <strong>Output:</strong> {cutoutData.debugInfo.returnedImage.mimeType} • {(cutoutData.debugInfo.returnedImage.sizeBytes / 1024).toFixed(1)} KB • {cutoutData.debugInfo.returnedImage.width}×{cutoutData.debugInfo.returnedImage.height}
             </span>
           </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-400">
+            <span>
+              <strong>Engine:</strong>{' '}
+              <span data-testid="details-engine-used" className="text-slate-900 dark:text-white font-semibold">
+                {cutoutData.debugInfo.engineUsed || (cutoutData.usedLocalFallback ? cutoutData.mattingEngineLabel : 'Cloud HD')}
+              </span>
+            </span>
+          </div>
+
+          {cutoutData.debugInfo.skippedHigherEngines && cutoutData.debugInfo.skippedHigherEngines.length > 0 && (
+            <div
+              data-testid="details-skipped-engines"
+              className="p-2 rounded bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-sans space-y-1"
+            >
+              <div className="font-semibold">Why better engines were skipped:</div>
+              <ul className="list-disc pl-4 space-y-0.5 break-words">
+                {cutoutData.debugInfo.skippedHigherEngines.map((reason, idx) => (
+                  <li key={`${idx}-${reason.slice(0, 24)}`}>{reason}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {cutoutData.debugInfo.fallbackReason && (
             <div className="p-2 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 break-words font-sans">
