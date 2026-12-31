@@ -19,16 +19,16 @@ import {
   smoothAndSharpenAlphaMask
 } from './maskProcessing.ts';
 
-test('edge cleanup defaults are -3.0 while other post-processing defaults stay OFF', () => {
+test('edge cleanup defaults are 0 while other post-processing defaults stay OFF', () => {
   assert.deepEqual(DEFAULT_HAIR_SETTINGS, {
-    edgeCleanupPx: -3.0,
+    edgeCleanupPx: 0,
     edgeSoftnessPx: 0,
     gapCleaner: 0,
     fineStrands: 0,
     colorSpillRemoval: 0
   });
   assert.deepEqual(DEFAULT_BODY_SETTINGS, {
-    cleanupPx: -3.0,
+    cleanupPx: 0,
     softnessPx: 0,
     spillFix: false
   });
@@ -61,7 +61,7 @@ test('buildStudioCutoutRgba passes raw alpha and RGB through bit-for-bit when co
   assert.deepEqual(out.rgba, rgba);
 });
 
-test('buildStudioCutoutRgba automatically applies -3.0 default edge cleanup to cutout alpha', () => {
+test('buildStudioCutoutRgba applies -3.0 edge cleanup cleanly to cutout alpha when requested', () => {
   const w = 15;
   const h = 15;
   const rgba = new Uint8ClampedArray(w * h * 4);
@@ -74,7 +74,16 @@ test('buildStudioCutoutRgba automatically applies -3.0 default edge cleanup to c
     }
   }
   const hairMask = computeHairRegionMask(alpha, w, h);
-  const out = buildStudioCutoutRgba(rgba, alpha, hairMask, null, w, h, DEFAULT_HAIR_SETTINGS, DEFAULT_BODY_SETTINGS);
+  const out = buildStudioCutoutRgba(
+    rgba,
+    alpha,
+    hairMask,
+    null,
+    w,
+    h,
+    { ...DEFAULT_HAIR_SETTINGS, edgeCleanupPx: -3.0 },
+    { ...DEFAULT_BODY_SETTINGS, cleanupPx: -3.0 }
+  );
   // Outer edge pixels of the square must be eroded to 0 while the center remains opaque
   assert.equal(out.refinedAlpha[3 * w + 7], 0);
   assert.equal(out.refinedAlpha[7 * w + 3], 0);

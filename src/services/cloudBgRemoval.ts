@@ -146,9 +146,42 @@ function collectImageUrls(data: unknown): string[] {
   return urls;
 }
 
+const HF_NO_REFERRER_HOST_RE = /(?:^|\.)(?:huggingface\.co|hf\.space|hf\.co)$/i;
+
+let hfFetchWrapped = false;
+let nativeFetchRef: typeof fetch | null = null;
+
+function shouldStripReferrer(input: RequestInfo | URL): boolean {
+  try {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const base = typeof location !== 'undefined' ? location.href : 'https://localhost';
+    return HF_NO_REFERRER_HOST_RE.test(new URL(raw, base).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function noReferrerFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const baseFetch = nativeFetchRef ?? globalThis.fetch.bind(globalThis);
+  return baseFetch(input, { ...init, referrerPolicy: 'no-referrer' });
+}
+
+function ensureNoReferrerFetchForHf(): void {
+  if (hfFetchWrapped || typeof globalThis.fetch !== 'function') return;
+  const orig = globalThis.fetch.bind(globalThis);
+  nativeFetchRef = orig;
+  globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (shouldStripReferrer(input)) {
+      return orig(input, { ...init, referrerPolicy: 'no-referrer' });
+    }
+    return orig(input, init);
+  };
+  hfFetchWrapped = true;
+}
+
 async function fetchUrlAsBlob(url: string): Promise<Blob> {
   try {
-    const response = await fetch(url, { mode: 'cors' });
+    const response = await fetch(url, { mode: 'cors', referrerPolicy: 'no-referrer' });
     if (!response.ok) {
       throw new Error(`Failed to fetch cutout image (HTTP ${response.status}) from ${url}.`);
     }
@@ -381,6 +414,7 @@ type MediaPipeSegmenterLike = {
 let cachedMediaPipeSegmenterPromise: Promise<MediaPipeSegmenterLike> | null = null;
 
 async function getCloudSession(): Promise<CloudSession> {
+  ensureNoReferrerFetchForHf();
   if (!cachedCloudSessionPromise) {
     cachedCloudSessionPromise = (async () => {
       const client = await withTimeout(
@@ -427,9 +461,11 @@ async function detectPreferredBackend(): Promise<LocalBackend> {
 }
 
 function configureTransformersEnv(transformers: typeof import('@huggingface/transformers')): void {
+  ensureNoReferrerFetchForHf();
   const env = transformers.env as {
     allowLocalModels?: boolean;
     allowRemoteModels?: boolean;
+    fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
     backends?: {
       onnx?: {
         versions?: { web?: string };
@@ -445,6 +481,7 @@ function configureTransformersEnv(transformers: typeof import('@huggingface/tran
   // paths (SPA fallback would return index.html instead of JSON/ONNX).
   env.allowLocalModels = false;
   env.allowRemoteModels = true;
+  env.fetch = noReferrerFetch;
 
   const ortEnv = env.backends?.onnx;
   if (ortEnv?.wasm) {

@@ -37,7 +37,7 @@ export interface HairBrushSettings {
 }
 
 export interface HairSettings {
-  edgeCleanupPx: number; // -3 to +3, default -3.0
+  edgeCleanupPx: number; // -3 to +3, default 0
   edgeSoftnessPx: number; // 0 to 3, default 0 (OFF)
   gapCleaner: number; // 0 to 100, default 0 (OFF)
   fineStrands: number; // 0 to 100, default 0 (OFF)
@@ -45,7 +45,7 @@ export interface HairSettings {
 }
 
 export interface BodyEdgeSettings {
-  cleanupPx: number; // -3 to +3, default -3.0
+  cleanupPx: number; // -3 to +3, default 0
   softnessPx: number; // 0 to 3, default 0 (OFF)
   spillFix: boolean; // default false (OFF)
 }

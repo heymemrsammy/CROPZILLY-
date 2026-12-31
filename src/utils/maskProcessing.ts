@@ -11,7 +11,7 @@
 import type { BodyEdgeSettings, CropTransform, HairBrushMode, HairSettings } from '../types';
 
 export const DEFAULT_HAIR_SETTINGS: HairSettings = {
-  edgeCleanupPx: -3.0,
+  edgeCleanupPx: 0,
   edgeSoftnessPx: 0,
   gapCleaner: 0,
   fineStrands: 0,
@@ -19,7 +19,7 @@ export const DEFAULT_HAIR_SETTINGS: HairSettings = {
 };
 
 export const DEFAULT_BODY_SETTINGS: BodyEdgeSettings = {
-  cleanupPx: -3.0,
+  cleanupPx: 0,
   softnessPx: 0,
   spillFix: false
 };
