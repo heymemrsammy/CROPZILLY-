@@ -15,6 +15,7 @@ import {
   shouldUseMobileBudget,
   yieldNextFrame
 } from '../utils/mobilePerf';
+import { isQuotaOrRateLimitError } from '../utils/processingUi';
 
 declare const __ORT_VERSION__: string | undefined;
 declare const __MEDIAPIPE_VERSION__: string | undefined;
@@ -64,6 +65,8 @@ const IS_PROD =
 const CLOUD_CONNECT_TIMEOUT_MS = IS_PROD ? 20000 : 22000;
 const CLOUD_API_TIMEOUT_MS = IS_PROD ? 20000 : 15000;
 const CLOUD_PREDICT_TIMEOUT_MS = IS_PROD ? 30000 : 65000;
+
+let cloudQuotaExhausted = false;
 
 function logAiDebugError(stage: string, err: unknown, failingUrl?: string): void {
   console.error('[Cropzilly AI Debug]', {
@@ -1274,9 +1277,13 @@ export async function runMattingHR(
   const errors: string[] = [];
   const skippedHigherEngines: string[] = [];
 
-  // 1. Cloud HD (skipped only when user taps mobile "Better hair" upgrade button)
+  // 1. Cloud HD (skipped when user taps mobile "Better hair" button or after ZeroGPU quota limit is hit)
   if (options?.skipCloud) {
     skippedHigherEngines.push('Cloud HD: skipped (user requested on-device BiRefNet 1024)');
+  } else if (cloudQuotaExhausted) {
+    const quotaMsg = 'ZeroGPU daily quota reached for this session';
+    errors.push(`Cloud HD: ${quotaMsg}`);
+    skippedHigherEngines.push(`Cloud HD: skipped — ${quotaMsg}`);
   } else {
     try {
       const cloudCall = callBiRefNetSpace(
@@ -1380,8 +1387,14 @@ export async function runMattingHR(
     } catch (err) {
       if (isAbortError(err)) throw err;
       const msg = formatErrorMessage(err);
-      logAiDebugError('cloud-matting-hr-fallback', err, BIREFNET_SPACE_URL);
-      console.warn('[BiRefNet Debug] Matting-HR cloud failed, trying on-device engines:', msg);
+      const isQuota = isQuotaOrRateLimitError(msg) || isQuotaOrRateLimitError(err);
+      if (isQuota) {
+        cloudQuotaExhausted = true;
+        console.warn('[BiRefNet Debug] Cloud HD ZeroGPU quota reached; switching to on-device engines:', msg);
+      } else {
+        logAiDebugError('cloud-matting-hr-fallback', err, BIREFNET_SPACE_URL);
+        console.warn('[BiRefNet Debug] Matting-HR cloud failed, trying on-device engines:', msg);
+      }
       errors.push(`Cloud HD: ${msg}`);
       skippedHigherEngines.push(`Cloud HD: ${msg}`);
     }
