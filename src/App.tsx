@@ -42,6 +42,11 @@ import { HdCompareModal } from './components/HdCompareModal';
 import { ContentSection } from './components/ContentSection';
 import { FaqSection } from './components/FaqSection';
 import { BottomCtaBanner } from './components/BottomCtaBanner';
+import { UiErrorBoundary } from './components/UiErrorBoundary';
+
+const HelpCentreSection = React.lazy(() => import('./components/HelpCentreSection'));
+const HomeExploreSection = React.lazy(() => import('./components/HomeExploreSection'));
+const StudioGuidesSection = React.lazy(() => import('./components/StudioGuidesSection'));
 import { CountryGuideSection } from './components/CountryGuideSection';
 import { Footer } from './components/Footer';
 import { InfoPage, type InfoPageType } from './components/Modals';
@@ -3030,6 +3035,11 @@ export function App() {
               hdLimitReached={hdLimitReached}
               hdLimitNoticeVisible={hdLimitReached && !hdLimitBannerDismissed}
               onDismissHdLimitNotice={() => setHdLimitBannerDismissed(true)}
+              selectedPreset={selectedPreset}
+              activeCountryPath={activeCountryPage?.path ?? null}
+              hairSettings={hairSettings}
+              bodySettings={bodySettings}
+              onResetToAiResult={handleResetToAiResult}
             />
           </main>
 
@@ -3482,9 +3492,42 @@ export function App() {
               />
             ) : (
               <>
+                <UiErrorBoundary label="help-centre">
+                  <React.Suspense fallback={null}>
+                    <HelpCentreSection
+                      onRequestUpload={() => hiddenFileInputRef.current?.click()}
+                      onOpenPrintStudio={handleOpenPrintSheet}
+                      onNavigatePath={navigateRoute}
+                    />
+                  </React.Suspense>
+                </UiErrorBoundary>
+                <UiErrorBoundary label="home-explore">
+                  <React.Suspense fallback={null}>
+                    <HomeExploreSection
+                      onSelectPresetAndUpload={(presetId, nextBgColor, customMm) => {
+                        setSelectedPreset(presetId);
+                        if (presetId === 'custom' && customMm) {
+                          setCustomWidth(customMm.widthMm);
+                          setCustomHeight(customMm.heightMm);
+                          setCustomUnit('mm');
+                        }
+                        if (nextBgColor) setBgColor(nextBgColor);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                        window.setTimeout(() => hiddenFileInputRef.current?.click(), 180);
+                      }}
+                      onOpenPrintStudio={handleOpenPrintSheet}
+                      onNavigatePath={navigateRoute}
+                    />
+                  </React.Suspense>
+                </UiErrorBoundary>
                 <ContentSection />
                 <FaqSection />
-                <BottomCtaBanner />
+                <BottomCtaBanner onUploadClick={() => hiddenFileInputRef.current?.click()} />
+                <UiErrorBoundary label="studio-guides">
+                  <React.Suspense fallback={null}>
+                    <StudioGuidesSection />
+                  </React.Suspense>
+                </UiErrorBoundary>
               </>
             )}
           </main>

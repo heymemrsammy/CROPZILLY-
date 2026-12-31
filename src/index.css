@@ -1309,8 +1309,49 @@ input[type="range"].studio-slider::-moz-range-thumb {
   .cz-upload-icon-float,
   .cz-browse-btn,
   .cz-browse-btn::after,
-  .cz-browse-icon {
+  .cz-browse-icon,
+  .cz-ring-glow,
+  .cz-wait-msg-in,
+  .cz-zilly-float,
+  .cz-zilly-blink,
+  .cz-zilly-wave,
+  .cz-hc-border,
+  .cz-hc-aurora,
+  .cz-hc-step-pulse,
+  .cz-hc-swatch-cycle,
+  .cz-hc-crop-snap,
+  .cz-hc-brush-sweep,
+  .cz-hc-download-bob,
+  .cz-hc-light-pulse,
+  .cz-hc-tilt-bob,
+  .cz-ptb-node,
+  .cz-ptb-bg-cycle,
+  .cz-ptb-brush,
+  .cz-ptb-frame-pulse,
+  .cz-ptb-shrink,
+  .cz-ptb-tile,
+  .cz-cs-aurora,
+  .cz-cs-border-wrap,
+  .cz-cs-pill-glow,
+  .cz-cs-card-enter,
+  .cz-cs-edge-pulse,
+  .cz-cs-scan-beam,
+  .cz-cs-shimmer,
+  .cz-cs-studio-ring-glow,
+  .cz-cs-cta,
+  .cz-cs-cta::after,
+  .cz-sg-aurora,
+  .cz-sg-border-wrap,
+  .cz-sg-cut-tile,
+  .cz-sg-upscale-sweep,
+  .cz-sg-cta,
+  .cz-sg-cta::after {
     animation: none !important;
+  }
+
+  .cz-bento-3d {
+    transform: none !important;
+    transition: none !important;
   }
 
   .cz-reveal {
@@ -1336,13 +1377,531 @@ input[type="range"].studio-slider::-moz-range-thumb {
   .cz-browse-btn:hover,
   .cz-browse-btn:active,
   .cz-camera-btn:hover,
-  .cz-camera-btn:active {
+  .cz-camera-btn:active,
+  .cz-cs-card:hover,
+  .cz-cs-cta:hover,
+  .cz-cs-cta:active,
+  .cz-sg-card,
+  .cz-sg-card:hover,
+  .cz-sg-cta:hover,
+  .cz-sg-cta:active {
     transform: none !important;
   }
 
   * {
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Progress meter glow ring, waiting message strip, and Zilly helper bot */
+@keyframes czRingGlow {
+  0%, 100% {
+    filter: drop-shadow(0 0 4px rgba(0, 198, 255, 0.45)) drop-shadow(0 0 8px rgba(139, 44, 245, 0.25));
+  }
+  50% {
+    filter: drop-shadow(0 0 8px rgba(0, 198, 255, 0.78)) drop-shadow(0 0 14px rgba(255, 61, 154, 0.38));
+  }
+}
+
+@keyframes czWaitMsgIn {
+  0% {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes czZillyFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes czZillyBlink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  95%, 97% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes czZillyWave {
+  0%, 60%, 100% {
+    transform: rotate(0deg);
+  }
+  12% {
+    transform: rotate(-22deg);
+  }
+  24% {
+    transform: rotate(10deg);
+  }
+  36% {
+    transform: rotate(-18deg);
+  }
+  48% {
+    transform: rotate(6deg);
+  }
+}
+
+.cz-ring-glow {
+  animation: czRingGlow 2.4s ease-in-out infinite;
+}
+
+.cz-wait-msg-in {
+  animation: czWaitMsgIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cz-zilly-float {
+  animation: czZillyFloat 3.4s ease-in-out infinite;
+}
+
+.cz-zilly-blink {
+  animation: czZillyBlink 4.6s ease-in-out infinite;
+}
+
+.cz-zilly-wave {
+  animation: czZillyWave 4.2s ease-in-out infinite;
+}
+
+/* Cropzilly Help Centre (Part A) animations */
+@keyframes czHcBorderShift {
+  0%, 100% { transform: rotate(0deg); opacity: 0.85; }
+  50% { transform: rotate(180deg); opacity: 1; }
+}
+
+@keyframes czHcAuroraDrift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.72; }
+  50% { transform: translate3d(18px, -14px, 0) scale(1.08); opacity: 0.96; }
+}
+
+@keyframes czHcStepPulse {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes czHcSwatchCycle {
+  0%, 28% { fill: #ffffff; }
+  34%, 62% { fill: #dbeafe; }
+  68%, 94% { fill: #e2e8f0; }
+  100% { fill: #ffffff; }
+}
+
+@keyframes czHcCropSnap {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.92); }
+}
+
+@keyframes czHcBrushSweep {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(18px, 6px, 0); }
+}
+
+@keyframes czHcDownloadBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(4px); }
+}
+
+@keyframes czHcLightPulse {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes czHcTiltBob {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(6deg); }
+}
+
+.cz-hc-border-frame {
+  background: linear-gradient(125deg, #00c6ff, #3b3bff, #8b2cf5, #ff3d9a);
+}
+
+.cz-hc-border {
+  background: conic-gradient(from 0deg, #00c6ff, #3b3bff, #8b2cf5, #ff3d9a, #00c6ff);
+  will-change: transform, opacity;
+  animation: czHcBorderShift 16s linear infinite;
+}
+
+.cz-hc-aurora {
+  will-change: transform, opacity;
+  animation: czHcAuroraDrift 11s ease-in-out infinite;
+}
+
+.cz-hc-step-pulse {
+  animation: czHcStepPulse 2.4s ease-in-out infinite;
+}
+
+.cz-hc-swatch-cycle {
+  fill: #dbeafe;
+  animation: czHcSwatchCycle 5.5s ease-in-out infinite;
+}
+
+.cz-hc-crop-snap {
+  transform-origin: 60px 38px;
+  animation: czHcCropSnap 2.8s ease-in-out infinite;
+}
+
+.cz-hc-brush-sweep {
+  animation: czHcBrushSweep 3s ease-in-out infinite;
+}
+
+.cz-hc-download-bob {
+  animation: czHcDownloadBob 2.6s ease-in-out infinite;
+}
+
+.cz-hc-light-pulse {
+  animation: czHcLightPulse 3.2s ease-in-out infinite;
+}
+
+.cz-hc-tilt-bob {
+  animation: czHcTiltBob 3.4s ease-in-out infinite;
+}
+
+/* Home Explore (Part B) 3D card hover and Bento mini animations */
+.cz-bento-3d {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease;
+  will-change: transform;
+}
+
+@keyframes czPtbNodePulse {
+  0%, 100% { opacity: 0.72; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-2px); }
+}
+
+@keyframes czPtbBgCycle {
+  0%, 22% { fill: #ffffff; }
+  28%, 48% { fill: #d6eaf8; }
+  54%, 74% { fill: #2563eb; }
+  80%, 96% { fill: #e2e8f0; }
+  100% { fill: #ffffff; }
+}
+
+@keyframes czPtbBrushSweep {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(16px, 5px, 0); }
+}
+
+@keyframes czPtbFramePulse {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+@keyframes czPtbShrink {
+  0%, 100% { transform: scaleX(0.92); }
+  50% { transform: scaleX(0.45); }
+}
+
+@keyframes czPtbTilePop {
+  0%, 100% { opacity: 0.78; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-2px); }
+}
+
+.cz-ptb-node {
+  animation: czPtbNodePulse 2.6s ease-in-out infinite;
+}
+
+.cz-ptb-bg-cycle {
+  fill: #ffffff;
+  animation: czPtbBgCycle 6.4s ease-in-out infinite;
+}
+
+.cz-ptb-brush {
+  animation: czPtbBrushSweep 3s ease-in-out infinite;
+}
+
+.cz-ptb-frame-pulse {
+  transform-origin: 68px 37px;
+  animation: czPtbFramePulse 2.8s ease-in-out infinite;
+}
+
+.cz-ptb-shrink {
+  transform-origin: 14px 51px;
+  animation: czPtbShrink 3.2s ease-in-out infinite;
+}
+
+.cz-ptb-tile {
+  animation: czPtbTilePop 3s ease-in-out infinite;
+}
+
+/* Live Cutout & Backdrop Showcase (GPU-accelerated transform/opacity/background-position) */
+@keyframes czCsAuroraDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(16px, -12px, 0) scale(1.06);
+    opacity: 0.96;
+  }
+}
+
+@keyframes czCsBorderFlow {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes czCsPillBounce {
+  0% {
+    scale: 0.93;
+  }
+  55% {
+    scale: 1.045;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+@keyframes czCsCardEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.965);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes czCsEdgePulse {
+  0%, 100% {
+    box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35), inset 0 0 14px rgba(56, 189, 248, 0.16);
+  }
+  50% {
+    box-shadow: inset 0 0 0 1.5px rgba(34, 211, 238, 0.8), inset 0 0 22px rgba(56, 189, 248, 0.34);
+  }
+}
+
+@keyframes czCsScanBeam {
+  0% {
+    transform: translate3d(0, -105%, 0);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.95;
+  }
+  84% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(0, 480%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes czCsShimmerSweep {
+  0% {
+    transform: translate3d(-10%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  58% {
+    transform: translate3d(340%, 0, 0) skewX(-20deg);
+    opacity: 0.85;
+  }
+  59%, 100% {
+    transform: translate3d(340%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes czCsCtaGlow {
+  0%, 100% {
+    box-shadow: 0 10px 26px -8px rgba(79, 70, 229, 0.55), 0 0 18px -4px rgba(56, 189, 248, 0.35);
+  }
+  50% {
+    box-shadow: 0 14px 34px -6px rgba(56, 189, 248, 0.65), 0 0 26px 0 rgba(99, 102, 241, 0.42);
+  }
+}
+
+@keyframes czCsCtaSweep {
+  0% {
+    transform: translate3d(-150%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  44% {
+    transform: translate3d(320%, 0, 0) skewX(-20deg);
+    opacity: 1;
+  }
+  45%, 100% {
+    transform: translate3d(320%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.cz-cs-aurora {
+  animation: czCsAuroraDrift 10s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.cz-cs-border-wrap {
+  background-image: linear-gradient(125deg, #4f46e5 0%, #3b82f6 30%, #0ea5e9 55%, #6366f1 80%, #38bdf8 100%);
+  background-size: 240% 240%;
+  animation: czCsBorderFlow 8s ease-in-out infinite;
+  will-change: background-position;
+}
+
+.cz-cs-pill-glow {
+  box-shadow:
+    0 0 0 1px rgba(125, 211, 252, 0.45),
+    0 4px 16px -2px rgba(79, 70, 229, 0.55),
+    0 0 20px -2px rgba(56, 189, 248, 0.52);
+  animation: czCsPillBounce 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, scale;
+}
+
+.cz-cs-card-enter {
+  animation: czCsCardEnter 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  will-change: transform, opacity;
+}
+
+.cz-cs-card {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease, background-color 240ms ease;
+}
+
+.cz-cs-card:hover {
+  transform: translate3d(0, -6px, 0);
+  background-color: rgba(56, 189, 248, 0.72);
+  box-shadow:
+    0 18px 34px -18px rgba(79, 70, 229, 0.42),
+    0 0 22px -6px rgba(56, 189, 248, 0.38);
+}
+
+.dark .cz-cs-card:hover {
+  box-shadow:
+    0 20px 38px -18px rgba(2, 6, 23, 0.8),
+    0 0 26px -6px rgba(56, 189, 248, 0.42);
+}
+
+.cz-cs-card[data-testid="cs-card-original"]:hover {
+  transform: translate3d(0, -6px, 0) rotate(-0.75deg);
+}
+
+.cz-cs-edge-pulse {
+  animation: czCsEdgePulse 2.4s ease-in-out infinite;
+}
+
+.cz-cs-scan-beam {
+  top: 0;
+  animation: czCsScanBeam 2.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.cz-cs-shimmer {
+  animation: czCsShimmerSweep 3.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.cz-cs-studio-ring {
+  background-image: linear-gradient(135deg, rgba(99, 102, 241, 0.55), rgba(56, 189, 248, 0.55));
+}
+
+.cz-cs-studio-ring-glow {
+  background-image: linear-gradient(135deg, #4f46e5 0%, #38bdf8 40%, #818cf8 72%, #22d3ee 100%);
+  background-size: 240% 240%;
+  animation: czCsBorderFlow 3.6s linear infinite;
+  box-shadow: 0 0 26px -4px rgba(56, 189, 248, 0.62);
+}
+
+.cz-cs-cta {
+  animation: czCsCtaGlow 3.2s ease-in-out infinite;
+}
+
+.cz-cs-cta::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 34%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  transform: translate3d(-150%, 0, 0) skewX(-20deg);
+  pointer-events: none;
+  animation: czCsCtaSweep 4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Cropzilly Studio Feature Guides & Articles (6-article glowing section) */
+@keyframes czSgBorderFlow {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes czSgCutPulse {
+  0%, 100% {
+    opacity: 0.88;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes czSgUpscaleSweep {
+  0% {
+    transform: translate3d(-10%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(340%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.cz-sg-aurora {
+  animation: czCsAuroraDrift 11s ease-in-out infinite;
+}
+
+.cz-sg-border-wrap {
+  background-image: linear-gradient(125deg, #4f46e5 0%, #0ea5e9 34%, #8b5cf6 68%, #38bdf8 100%);
+  background-size: 240% 240%;
+  animation: czSgBorderFlow 10s ease-in-out infinite;
+}
+
+.cz-sg-card {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
+}
+
+.cz-sg-cut-tile {
+  animation: czSgCutPulse 2.8s ease-in-out infinite;
+}
+
+.cz-sg-upscale-sweep {
+  animation: czSgUpscaleSweep 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cz-sg-cta {
+  box-shadow: 0 8px 20px -8px rgba(79, 70, 229, 0.55);
+}
+
+.cz-sg-cta::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 34%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: translate3d(-150%, 0, 0) skewX(-20deg);
+  pointer-events: none;
+  animation: czCsCtaSweep 4.6s ease-in-out infinite;
 }
 
 /* Lightweight studio scrollbars */

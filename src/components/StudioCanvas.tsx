@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -23,10 +23,12 @@ import {
 } from 'lucide-react';
 import type {
   BgColorType,
+  BodyEdgeSettings,
   ComparisonOverlayMode,
   CropTransform,
   CutoutData,
   HairBrushSettings,
+  HairSettings,
   MaskViewMode,
   StudioProgress,
   StudioStepId,
@@ -86,12 +88,9 @@ import type { CountryGuideLines } from '../utils/countryPages';
 import {
   HD_LIMIT_MESSAGE,
   computeFittedPreviewBox,
-  deriveProcessingOverlayState,
   formatEngineBadgeState,
-  getRotatingProcessingMessage,
   isQuotaOrRateLimitError,
-  sanitizeUserDisplayText,
-  shouldShowProcessingCancel
+  sanitizeUserDisplayText
 } from '../utils/processingUi';
 import {
   DEFAULT_PEN_SETTINGS,
@@ -101,6 +100,11 @@ import {
   type PenStroke
 } from '../utils/penLayer';
 import { STUDIO_STEP_ITEMS } from './StudioStepBar';
+import { UiErrorBoundary } from './UiErrorBoundary';
+
+const ProgressMeter = lazy(() => import('./ProgressMeter'));
+const WaitingMessageStrip = lazy(() => import('./WaitingMessageStrip'));
+const ZillyHelperBot = lazy(() => import('./ZillyHelperBot'));
 
 interface StudioCanvasProps {
   originalImage: HTMLImageElement | null;
@@ -175,6 +179,11 @@ interface StudioCanvasProps {
   onDismissHdLimitNotice?: () => void;
   showBetterHairBtn?: boolean;
   onRunBetterHair?: () => void;
+  selectedPreset?: string;
+  activeCountryPath?: string | null;
+  hairSettings?: HairSettings | null;
+  bodySettings?: BodyEdgeSettings | null;
+  onResetToAiResult?: () => void;
 }
 
 const HAIR_PARTICLES: { left: string; top: string; size: string; delay: string }[] = [
@@ -263,7 +272,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   hdLimitNoticeVisible = false,
   onDismissHdLimitNotice,
   showBetterHairBtn = false,
-  onRunBetterHair
+  onRunBetterHair,
+  selectedPreset = 'original',
+  activeCountryPath = null,
+  hairSettings = null,
+  bodySettings = null,
+  onResetToAiResult
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1234,7 +1248,6 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     return Math.max(3, activeToolSizePx * (unscaledW / Math.max(1, rect.sw)));
   })();
 
-  const overlayState = deriveProcessingOverlayState(progress, isRunningMaxQuality);
   const busyProcessing = isProcessing || isRunningMaxQuality;
   const previewBox = computeFittedPreviewBox(
     stageSize.width,
@@ -1245,12 +1258,6 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const previewBoxRef = useRef(previewBox);
   previewBoxRef.current = previewBox;
   const borderPadPx = !showLiveTemplateFrame && border.style !== 'none' && border.widthPx > 0 ? Math.max(1, Math.round(border.widthPx * 0.75)) : 0;
-
-  const is1024Active = /1024|better hair/i.test(`${progress?.label ?? ''} ${progress?.detail ?? ''}`);
-  const rotatingMessage = is1024Active && progress?.label
-    ? progress.label
-    : getRotatingProcessingMessage(elapsedProcessingMs, overlayState.isNearEnd);
-  const showCancelButton = shouldShowProcessingCancel(elapsedProcessingMs) || is1024Active;
 
   const activeEngineText = cutoutData
     ? maskView === 'general' && cutoutData.generalEngineLabel
@@ -1417,6 +1424,20 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {/* Rotating waiting messages strip above preview (lazy-loaded with error boundary; hidden when done) */}
+      {busyProcessing && (
+        <UiErrorBoundary label="waiting-messages">
+          <Suspense fallback={null}>
+            <WaitingMessageStrip
+              progress={progress}
+              elapsedMs={elapsedProcessingMs}
+              isRunningMaxQuality={isRunningMaxQuality}
+              onCancel={onCancelProcessing}
+            />
+          </Suspense>
+        </UiErrorBoundary>
       )}
 
       {/* Main centre stage: maximizes preview size across every step and viewport */}
@@ -1744,63 +1765,6 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                 </div>
               )}
             </div>
-
-            {/* Processing status box rendered outside overflow-hidden frame so full 2-line text is never clipped on narrow portraits */}
-            {(isProcessing || isRunningMaxQuality) && (
-              <div
-                data-testid="processing-status-box"
-                className="pointer-events-auto absolute left-1/2 bottom-2.5 md:bottom-3 z-20 rounded-xl bg-slate-950/92 border border-white/15 backdrop-blur-md px-3.5 py-2 text-white shadow-2xl"
-                style={{
-                  width: 'max(256px, 92%)',
-                  maxWidth: 'min(calc(100vw - 16px), 340px)',
-                  transform: `translateX(-50%) scale(${1 / viewZoom})`,
-                  transformOrigin: 'bottom center'
-                }}
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="relative w-7 h-7 shrink-0 flex items-center justify-center">
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-0 rounded-full border-2 border-transparent border-t-cyan-300 border-r-blue-400 animate-studio-orb-spin"
-                    />
-                    <span className="relative text-[9px] font-bold tabular-nums text-cyan-100">
-                      {overlayState.percent !== null ? `${overlayState.percent}%` : <Sparkles className="w-3 h-3 text-cyan-300" />}
-                    </span>
-                  </div>
-
-                  <p
-                    key={rotatingMessage}
-                    data-testid="processing-rotating-label"
-                    className="flex-1 min-w-0 text-[13px] sm:text-sm font-semibold leading-snug text-white text-center whitespace-normal break-words [text-wrap:balance] animate-processing-msg"
-                  >
-                    {rotatingMessage}
-                  </p>
-                </div>
-
-                {/* Progress strip (+ Cancel when taking longer) kept below text so the sentence stays within 2 lines at 320px */}
-                <div className="mt-2 flex items-center gap-2">
-                  <div className="flex-1 h-1 rounded-full bg-white/15 overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-cyan-400 via-blue-400 to-indigo-400 transition-all duration-300"
-                      style={{
-                        width: `${overlayState.percent ?? Math.min(92, Math.max(18, (overlayState.activeStepIndex + 1) * 24))}%`
-                      }}
-                    />
-                  </div>
-                  {onCancelProcessing && showCancelButton && (
-                    <button
-                      type="button"
-                      data-testid="cancel-processing-btn"
-                      onClick={onCancelProcessing}
-                      className="shrink-0 px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-semibold text-white inline-flex items-center gap-1 transition-colors active:scale-95"
-                    >
-                      <X className="w-3 h-3" />
-                      <span>Cancel</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -1856,7 +1820,59 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           </div>
         )}
 
+        {/* Desktop Progress Meter (bottom-right above zoom buttons bar) */}
+        {busyProcessing && (
+          <UiErrorBoundary label="progress-meter-desktop">
+            <Suspense fallback={null}>
+              <ProgressMeter
+                progress={progress}
+                elapsedMs={elapsedProcessingMs}
+                isRunningMaxQuality={isRunningMaxQuality}
+                variant="desktop"
+              />
+            </Suspense>
+          </UiErrorBoundary>
+        )}
+
+        {/* Zilly Helper Bot (appears after background removal, lazy-loaded with error boundary) */}
+        {cutoutData && !busyProcessing && (
+          <UiErrorBoundary label="zilly-helper">
+            <Suspense fallback={null}>
+              <ZillyHelperBot
+                containerRef={stageRef}
+                hasCutout={Boolean(cutoutData)}
+                usedLocalFallback={Boolean(cutoutData.usedLocalFallback)}
+                qualityReport={qualityReport}
+                faceMetrics={faceMetrics}
+                imageWidth={originalImage?.naturalWidth || 0}
+                imageHeight={originalImage?.naturalHeight || 0}
+                hairSettings={hairSettings}
+                bodySettings={bodySettings}
+                photoAdjust={photoAdjust}
+                softLightEnabled={Boolean(softLight?.enabled)}
+                selectedPreset={selectedPreset}
+                activeCountryPath={activeCountryPath}
+                onResetToAiResult={onResetToAiResult}
+              />
+            </Suspense>
+          </UiErrorBoundary>
+        )}
+
       </div>
+
+      {/* Mobile Progress Meter (under the photo, never overlapping image or buttons) */}
+      {busyProcessing && (
+        <UiErrorBoundary label="progress-meter-mobile">
+          <Suspense fallback={null}>
+            <ProgressMeter
+              progress={progress}
+              elapsedMs={elapsedProcessingMs}
+              isRunningMaxQuality={isRunningMaxQuality}
+              variant="mobile"
+            />
+          </Suspense>
+        </UiErrorBoundary>
+      )}
 
       {/* Bottom canvas viewport bar: single compact row on mobile so preview stays generous */}
       <div className={`shrink-0 px-1.5 sm:px-4 py-1 md:py-2 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex-nowrap md:flex-wrap overflow-x-auto no-scrollbar items-center justify-between gap-1 sm:gap-2 transition-colors duration-200 ${compactEditingChrome ? 'hidden lg:flex' : 'flex'}`}>
