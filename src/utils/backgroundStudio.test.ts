@@ -104,3 +104,44 @@ test('pushRecentColorList and toggleSavedColorList deduplicate and toggle cleanl
   saved = toggleSavedColorList(saved, '#aabbcc');
   assert.deepEqual(saved, []);
 });
+
+test('MORE_BACKGROUND_OPTIONS defines exactly 14 solid colours and 6 soft studio gradients', async () => {
+  const mod = await import('./backgroundStudio');
+  assert.equal(mod.MORE_SOLID_BACKGROUND_OPTIONS.length, 14);
+  assert.equal(mod.MORE_GRADIENT_BACKGROUND_OPTIONS.length, 6);
+  assert.equal(mod.MORE_BACKGROUND_OPTIONS.length, 20);
+
+  const ids = new Set(mod.MORE_BACKGROUND_OPTIONS.map((o) => o.id));
+  assert.equal(ids.size, 20);
+
+  assert.deepEqual(
+    mod.MORE_SOLID_BACKGROUND_OPTIONS.map((o) => o.label),
+    [
+      'Off White',
+      'Cream',
+      'Sky Blue',
+      'Royal Blue',
+      'Navy',
+      'Mint',
+      'Sage',
+      'Peach',
+      'Pink',
+      'Lavender',
+      'Maroon',
+      'Red',
+      'Charcoal',
+      'Black'
+    ]
+  );
+
+  for (const solid of mod.MORE_SOLID_BACKGROUND_OPTIONS) {
+    assert.equal(solid.mode, 'solid');
+    assert.ok(solid.hex && normalizeHexColor(solid.hex), `invalid hex for ${solid.label}`);
+  }
+  for (const grad of mod.MORE_GRADIENT_BACKGROUND_OPTIONS) {
+    assert.equal(grad.mode, 'gradient');
+    assert.ok(grad.gradient);
+    assert.ok(normalizeHexColor(grad.gradient!.innerHex));
+    assert.ok(normalizeHexColor(grad.gradient!.outerHex));
+  }
+});

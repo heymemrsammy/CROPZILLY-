@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { CropTransform } from '../types';
 import {
   clampSplitPercent,
@@ -9,6 +9,7 @@ import {
 
 interface BackgroundStudioThumbnailProps {
   sourceCanvas: HTMLCanvasElement | HTMLImageElement | null;
+  originalPhoto?: HTMLImageElement | HTMLCanvasElement | null;
   spec: BackgroundBackdropSpec;
   splitRightSpec?: BackgroundBackdropSpec;
   splitPct?: number;
@@ -20,8 +21,13 @@ interface BackgroundStudioThumbnailProps {
   className?: string;
 }
 
+/**
+ * Renders a razor-sharp preview thumbnail at its exact displayed CSS size × devicePixelRatio
+ * from the original photo and current mask, with high-quality smoothing and zero CSS upscaling.
+ */
 export const BackgroundStudioThumbnail: React.FC<BackgroundStudioThumbnailProps> = ({
   sourceCanvas,
+  originalPhoto = null,
   spec,
   splitRightSpec,
   splitPct,
@@ -29,28 +35,61 @@ export const BackgroundStudioThumbnail: React.FC<BackgroundStudioThumbnailProps>
   targetHeight,
   crop,
   extras,
-  longSidePx = 96,
+  longSidePx = 128,
   className = ''
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [measuredSize, setMeasuredSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const safeRatio =
     targetWidth > 0 && targetHeight > 0 ? targetWidth / targetHeight : 4 / 5;
-  const thumbW =
+  const fallbackW =
     safeRatio >= 1
       ? Math.max(24, Math.round(longSidePx))
       : Math.max(24, Math.round(longSidePx * safeRatio));
-  const thumbH =
+  const fallbackH =
     safeRatio >= 1
       ? Math.max(24, Math.round(longSidePx / safeRatio))
       : Math.max(24, Math.round(longSidePx));
 
   useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const nextW = Math.round(rect.width);
+      const nextH = Math.round(rect.height);
+      if (nextW > 0 && nextH > 0) {
+        setMeasuredSize((prev) =>
+          prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }
+        );
+      }
+    };
+
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [safeRatio]);
+
+  const dpr =
+    typeof window !== 'undefined'
+      ? Math.min(Math.max(window.devicePixelRatio || 1, 1), 3)
+      : 1;
+  const displayW = measuredSize.w > 0 ? measuredSize.w : fallbackW;
+  const displayH = measuredSize.h > 0 ? measuredSize.h : fallbackH;
+  const backingW = Math.max(24, Math.round(displayW * dpr));
+  const backingH = Math.max(24, Math.round(displayH * dpr));
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !sourceCanvas) return;
-    if (canvas.width !== thumbW || canvas.height !== thumbH) {
-      canvas.width = thumbW;
-      canvas.height = thumbH;
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
     }
     renderThumbnailPreviewCanvas(
       canvas,
@@ -61,17 +100,19 @@ export const BackgroundStudioThumbnail: React.FC<BackgroundStudioThumbnailProps>
       crop,
       extras,
       splitRightSpec,
-      splitPct
+      splitPct,
+      originalPhoto
     );
   }, [
     sourceCanvas,
+    originalPhoto,
     spec,
     splitRightSpec,
     splitPct,
     targetWidth,
     targetHeight,
-    thumbW,
-    thumbH,
+    backingW,
+    backingH,
     crop,
     extras
   ]);
@@ -83,17 +124,19 @@ export const BackgroundStudioThumbnail: React.FC<BackgroundStudioThumbnailProps>
 
   return (
     <div
+      ref={containerRef}
       className={`relative overflow-hidden select-none ${
         isTransparent ? 'bg-checkered' : 'bg-slate-100 dark:bg-slate-800'
       } ${className}`}
-      style={{ aspectRatio: `${thumbW} / ${thumbH}` }}
+      style={{ aspectRatio: `${fallbackW} / ${fallbackH}` }}
     >
       {sourceCanvas ? (
         <canvas
           ref={canvasRef}
-          width={thumbW}
-          height={thumbH}
-          className="w-full h-full block object-contain"
+          width={backingW}
+          height={backingH}
+          style={{ width: `${displayW}px`, height: `${displayH}px` }}
+          className="block max-w-full max-h-full"
         />
       ) : (
         <div

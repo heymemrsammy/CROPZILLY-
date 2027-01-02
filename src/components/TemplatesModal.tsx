@@ -63,6 +63,7 @@ import {
   type TemplateFramePreset,
   type TemplateFrameState
 } from '../utils/templateFrames';
+import { HorizontalScrollRow } from './HorizontalScrollRow';
 
 type TemplateTabId = 'looks' | 'backgrounds' | 'frames';
 
@@ -807,9 +808,9 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
       aria-label="Templates"
       data-testid="templates-modal"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-2 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-2 sm:p-4 overflow-hidden"
     >
-      <div className="w-full max-w-5xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="w-full max-w-5xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -887,8 +888,8 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
         {/* Body */}
         <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-3 sm:p-4">
           {activeTab === 'looks' ? (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-              <div className="md:col-span-7 space-y-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-w-0">
+              <div className="md:col-span-7 min-w-0 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-200">10 Photo Looks</span>
                   <button
@@ -911,19 +912,24 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                     No favourite looks saved yet. Tap the heart icon on any look to save it here.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                  <HorizontalScrollRow
+                    testId="templates-looks-row"
+                    ariaLabel="Photo looks templates"
+                    scrollStepPx={280}
+                  >
                     {visiblePresets.map((preset) => (
-                      <LookThumbnailCard
-                        key={preset.id}
-                        preset={preset}
-                        baseImageData={thumbBaseData}
-                        selected={draft.templateId === preset.id}
-                        isFavourite={favourites.includes(preset.id)}
-                        onSelect={() => handleSelectLook(preset.id)}
-                        onToggleFavourite={(e) => handleToggleFav(e, preset.id)}
-                      />
+                      <div key={preset.id} className="w-[126px] sm:w-[138px] shrink-0">
+                        <LookThumbnailCard
+                          preset={preset}
+                          baseImageData={thumbBaseData}
+                          selected={draft.templateId === preset.id}
+                          isFavourite={favourites.includes(preset.id)}
+                          onSelect={() => handleSelectLook(preset.id)}
+                          onToggleFavourite={(e) => handleToggleFav(e, preset.id)}
+                        />
+                      </div>
                     ))}
-                  </div>
+                  </HorizontalScrollRow>
                 )}
               </div>
 
@@ -1025,8 +1031,8 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                <div className="md:col-span-7 space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-w-0">
+                <div className="md:col-span-7 min-w-0 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-200">20 Code-Drawn Backgrounds</span>
                     <button
@@ -1060,20 +1066,25 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                               {group.items.length}
                             </span>
                           </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                          <HorizontalScrollRow
+                            testId={`templates-bg-row-${group.category}`}
+                            ariaLabel={`${group.label} backgrounds`}
+                            scrollStepPx={260}
+                          >
                             {group.items.map((preset) => (
-                              <BackgroundThumbnailCard
-                                key={preset.id}
-                                preset={preset}
-                                cutoutThumbCanvas={thumbCutoutCanvas}
-                                selected={bgDraft.backgroundId === preset.id}
-                                isFavourite={bgFavourites.includes(preset.id)}
-                                activeColor={bgDraft.backgroundId === preset.id ? bgDraft.sliders.color : undefined}
-                                onSelect={() => handleSelectBg(preset.id)}
-                                onToggleFavourite={(e) => handleToggleBgFav(e, preset.id)}
-                              />
+                              <div key={preset.id} className="w-[120px] sm:w-[132px] shrink-0">
+                                <BackgroundThumbnailCard
+                                  preset={preset}
+                                  cutoutThumbCanvas={thumbCutoutCanvas}
+                                  selected={bgDraft.backgroundId === preset.id}
+                                  isFavourite={bgFavourites.includes(preset.id)}
+                                  activeColor={bgDraft.backgroundId === preset.id ? bgDraft.sliders.color : undefined}
+                                  onSelect={() => handleSelectBg(preset.id)}
+                                  onToggleFavourite={(e) => handleToggleBgFav(e, preset.id)}
+                                />
+                              </div>
                             ))}
-                          </div>
+                          </HorizontalScrollRow>
                         </div>
                       ))}
                     </div>
@@ -1285,8 +1296,8 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-              <div className="md:col-span-7 space-y-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-w-0">
+              <div className="md:col-span-7 min-w-0 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-200">10 Portrait Frames</span>
                   <button
@@ -1309,20 +1320,25 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                     No favourite frames saved yet. Tap the heart icon on any frame to save it here.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                  <HorizontalScrollRow
+                    testId="templates-frames-row"
+                    ariaLabel="Portrait frame templates"
+                    scrollStepPx={280}
+                  >
                     {visibleFrames.map((preset) => (
-                      <FrameThumbnailCard
-                        key={preset.id}
-                        preset={preset}
-                        basePhotoCanvas={thumbFrameBaseCanvas}
-                        selected={frameDraft.presetId === preset.id}
-                        isFavourite={frameFavourites.includes(preset.id)}
-                        activeState={frameDraft}
-                        onSelect={() => handleSelectFrame(preset.id)}
-                        onToggleFavourite={(e) => handleToggleFrameFav(e, preset.id)}
-                      />
+                      <div key={preset.id} className="w-[126px] sm:w-[138px] shrink-0">
+                        <FrameThumbnailCard
+                          preset={preset}
+                          basePhotoCanvas={thumbFrameBaseCanvas}
+                          selected={frameDraft.presetId === preset.id}
+                          isFavourite={frameFavourites.includes(preset.id)}
+                          activeState={frameDraft}
+                          onSelect={() => handleSelectFrame(preset.id)}
+                          onToggleFavourite={(e) => handleToggleFrameFav(e, preset.id)}
+                        />
+                      </div>
                     ))}
-                  </div>
+                  </HorizontalScrollRow>
                 )}
               </div>
 

@@ -5,6 +5,7 @@ interface ErrorBoundaryProps {
   children: React.ReactNode;
   variant?: 'app' | 'feature';
   featureName?: string;
+  modalOverlay?: boolean;
   onClose?: () => void;
   fallback?: React.ReactNode;
 }
@@ -42,7 +43,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
 
     if (this.props.variant === 'feature') {
-      return (
+      const card = (
         <div
           role="alert"
           className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 p-5 shadow-xl max-w-md w-full mx-auto text-center space-y-3"
@@ -56,7 +57,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             The rest of the photo studio and manual framing tools remain ready to use.
           </p>
-          <div className="flex items-center justify-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             <button
               type="button"
               onClick={this.handleReset}
@@ -64,6 +65,14 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Try again
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Reload
             </button>
             {this.props.onClose && (
               <button
@@ -77,6 +86,23 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           </div>
         </div>
       );
+
+      if (this.props.modalOverlay) {
+        return (
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget && this.props.onClose) {
+                this.props.onClose();
+              }
+            }}
+            className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
+          >
+            {card}
+          </div>
+        );
+      }
+
+      return card;
     }
 
     return (

@@ -100,6 +100,56 @@ export const EXTRA_BACKGROUND_OPTIONS: BackgroundPreviewOption[] = [
   { id: 'transparent', label: 'Transparent', hex: null, bgColorType: 'transparent', mode: 'solid', group: 'extra' }
 ];
 
+/**
+ * 14 extra code-drawn solid studio colours shown in the horizontal scroll row
+ * below the 4 main previews and above the Solid / Gradient / Image tabs.
+ */
+export const MORE_SOLID_BACKGROUND_OPTIONS: BackgroundPreviewOption[] = [
+  { id: 'more:offwhite', label: 'Off White', hex: '#F8FAFC', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:cream', label: 'Cream', hex: '#F5F1E6', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:skyblue', label: 'Sky Blue', hex: '#BAE6FD', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:royalblue', label: 'Royal Blue', hex: '#2563EB', bgColorType: 'blue', mode: 'solid', group: 'extra' },
+  { id: 'more:navy', label: 'Navy', hex: '#172554', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:mint', label: 'Mint', hex: '#D1FAE5', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:sage', label: 'Sage', hex: '#CBD5C0', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:peach', label: 'Peach', hex: '#FED7AA', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:pink', label: 'Pink', hex: '#F8B4B4', bgColorType: 'pink', mode: 'solid', group: 'extra' },
+  { id: 'more:lavender', label: 'Lavender', hex: '#E9D5FF', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:maroon', label: 'Maroon', hex: '#7F1D1D', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:red', label: 'Red', hex: '#DC2626', bgColorType: 'red', mode: 'solid', group: 'extra' },
+  { id: 'more:charcoal', label: 'Charcoal', hex: '#374151', bgColorType: 'custom', mode: 'solid', group: 'extra' },
+  { id: 'more:black', label: 'Black', hex: '#111827', bgColorType: 'custom', mode: 'solid', group: 'extra' }
+];
+
+/**
+ * 6 soft code-drawn studio gradients shown in a horizontal scroll row
+ * below the 14 extra solids and above the Solid / Gradient / Image tabs.
+ */
+export const MORE_STUDIO_GRADIENT_PRESETS: StudioGradientConfig[] = [
+  { id: 'studio_pearl', label: 'Soft Pearl', innerHex: '#FFFFFF', outerHex: '#CBD5E1', style: 'radial' },
+  { id: 'studio_mist_blue', label: 'Mist Blue', innerHex: '#F0F9FF', outerHex: '#93C5FD', style: 'radial' },
+  { id: 'studio_slate', label: 'Studio Slate', innerHex: '#E2E8F0', outerHex: '#94A3B8', style: 'vertical' },
+  { id: 'studio_warm_ivory', label: 'Warm Ivory', innerHex: '#FFFBEB', outerHex: '#D6D3D1', style: 'vertical' },
+  { id: 'studio_soft_rose', label: 'Soft Rose', innerHex: '#FFF1F2', outerHex: '#FECDD3', style: 'radial' },
+  { id: 'studio_twilight', label: 'Twilight', innerHex: '#3B82F6', outerHex: '#1E293B', style: 'radial' }
+];
+
+export const MORE_GRADIENT_BACKGROUND_OPTIONS: BackgroundPreviewOption[] =
+  MORE_STUDIO_GRADIENT_PRESETS.map((g) => ({
+    id: `more:grad:${g.id}`,
+    label: g.label,
+    hex: g.outerHex,
+    bgColorType: 'custom',
+    mode: 'gradient',
+    gradient: g,
+    group: 'extra'
+  }));
+
+export const MORE_BACKGROUND_OPTIONS: BackgroundPreviewOption[] = [
+  ...MORE_SOLID_BACKGROUND_OPTIONS,
+  ...MORE_GRADIENT_BACKGROUND_OPTIONS
+];
+
 const STORAGE_KEY = 'stamp_bg_studio_colors_v1';
 const MAX_RECENT_COLORS = 8;
 const MAX_SAVED_COLORS = 16;
@@ -553,8 +603,143 @@ export interface PreviewRenderExtras {
   photoAdjust?: PhotoAdjustSettings;
 }
 
+function drawImageHighQuality(
+  ctx: CanvasRenderingContext2D,
+  source: HTMLCanvasElement | HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): void {
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  let curW = Math.round(sw);
+  let curH = Math.round(sh);
+  if (curW > dw * 2.2 && curH > dh * 2.2 && dw >= 16 && dh >= 16 && typeof document !== 'undefined') {
+    let stepCanvas = document.createElement('canvas');
+    let nextW = Math.max(Math.round(dw), Math.round(curW * 0.5));
+    let nextH = Math.max(Math.round(dh), Math.round(curH * 0.5));
+    stepCanvas.width = nextW;
+    stepCanvas.height = nextH;
+    const sCtx = stepCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.imageSmoothingEnabled = true;
+      sCtx.imageSmoothingQuality = 'high';
+      sCtx.drawImage(source, sx, sy, sw, sh, 0, 0, nextW, nextH);
+      curW = nextW;
+      curH = nextH;
+
+      while (curW > dw * 2.2 && curH > dh * 2.2) {
+        nextW = Math.max(Math.round(dw), Math.round(curW * 0.5));
+        nextH = Math.max(Math.round(dh), Math.round(curH * 0.5));
+        const nextCanvas = document.createElement('canvas');
+        nextCanvas.width = nextW;
+        nextCanvas.height = nextH;
+        const nCtx = nextCanvas.getContext('2d');
+        if (!nCtx) break;
+        nCtx.imageSmoothingEnabled = true;
+        nCtx.imageSmoothingQuality = 'high';
+        nCtx.drawImage(stepCanvas, 0, 0, curW, curH, 0, 0, nextW, nextH);
+        stepCanvas = nextCanvas;
+        curW = nextW;
+        curH = nextH;
+      }
+
+      ctx.drawImage(stepCanvas, 0, 0, curW, curH, dx, dy, dw, dh);
+      return;
+    }
+  }
+
+  ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
 /**
- * Render a small portrait thumbnail onto a target preview canvas preserving
+ * Build a crisp masked subject layer at exact backing resolution (displayed size * DPR)
+ * from the original photo (sharp RGB) and the current mask canvas (cutout alpha).
+ * Does not modify the mask or export pipeline.
+ */
+function renderMaskedSubjectLayer(
+  cW: number,
+  cH: number,
+  cutoutOrOrig: HTMLCanvasElement | HTMLImageElement,
+  targetWidth: number,
+  targetHeight: number,
+  crop: CropTransform,
+  extras?: PreviewRenderExtras,
+  originalPhoto?: HTMLImageElement | HTMLCanvasElement | null
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const layer = document.createElement('canvas');
+  layer.width = cW;
+  layer.height = cH;
+  const lCtx = layer.getContext('2d');
+  if (!lCtx) return null;
+
+  const rotateTotal =
+    (crop.rotation || 0) +
+    (extras?.photoTransform?.rotateDeg || 0) +
+    (extras?.photoTransform?.straightenDeg || 0);
+  const flipX = Boolean(extras?.photoTransform?.flipX);
+
+  const srcW =
+    cutoutOrOrig instanceof HTMLImageElement
+      ? cutoutOrOrig.naturalWidth || cutoutOrOrig.width
+      : cutoutOrOrig.width;
+  const srcH =
+    cutoutOrOrig instanceof HTMLImageElement
+      ? cutoutOrOrig.naturalHeight || cutoutOrOrig.height
+      : cutoutOrOrig.height;
+  if (srcW <= 0 || srcH <= 0) return null;
+
+  const canMaskOriginal =
+    originalPhoto &&
+    originalPhoto !== cutoutOrOrig &&
+    cutoutOrOrig instanceof HTMLCanvasElement;
+
+  lCtx.save();
+  lCtx.imageSmoothingEnabled = true;
+  lCtx.imageSmoothingQuality = 'high';
+  if (Math.abs(rotateTotal) > 0.01 || flipX) {
+    lCtx.translate(cW / 2, cH / 2);
+    if (Math.abs(rotateTotal) > 0.01) lCtx.rotate((rotateTotal * Math.PI) / 180);
+    if (flipX) lCtx.scale(-1, 1);
+    lCtx.translate(-cW / 2, -cH / 2);
+  }
+
+  if (canMaskOriginal && originalPhoto) {
+    const oW =
+      originalPhoto instanceof HTMLImageElement
+        ? originalPhoto.naturalWidth || originalPhoto.width
+        : originalPhoto.width;
+    const oH =
+      originalPhoto instanceof HTMLImageElement
+        ? originalPhoto.naturalHeight || originalPhoto.height
+        : originalPhoto.height;
+    if (oW > 0 && oH > 0) {
+      const origRect = computeCropSourceRect(oW, oH, targetWidth, targetHeight, crop);
+      const maskRect = computeCropSourceRect(srcW, srcH, targetWidth, targetHeight, crop);
+      drawImageHighQuality(lCtx, originalPhoto, origRect.sx, origRect.sy, origRect.sw, origRect.sh, 0, 0, cW, cH);
+      lCtx.globalCompositeOperation = 'destination-in';
+      drawImageHighQuality(lCtx, cutoutOrOrig, maskRect.sx, maskRect.sy, maskRect.sw, maskRect.sh, 0, 0, cW, cH);
+      lCtx.globalCompositeOperation = 'source-over';
+      lCtx.restore();
+      return layer;
+    }
+  }
+
+  const rect = computeCropSourceRect(srcW, srcH, targetWidth, targetHeight, crop);
+  drawImageHighQuality(lCtx, cutoutOrOrig, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, cW, cH);
+  lCtx.restore();
+  return layer;
+}
+
+/**
+ * Render a sharp portrait thumbnail onto a target preview canvas preserving
  * crop, brush mask (cutoutCanvas), straighten/rotate/flip, and light edits.
  */
 export function renderThumbnailPreviewCanvas(
@@ -566,7 +751,8 @@ export function renderThumbnailPreviewCanvas(
   crop: CropTransform,
   extras?: PreviewRenderExtras,
   splitRightSpec?: BackgroundBackdropSpec,
-  splitPct?: number
+  splitPct?: number,
+  originalPhoto?: HTMLImageElement | HTMLCanvasElement | null
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -575,11 +761,11 @@ export function renderThumbnailPreviewCanvas(
   if (cW <= 0 || cH <= 0) return;
 
   ctx.clearRect(0, 0, cW, cH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
-  // Draw left (or full) backdrop
   paintBackdropOnContext(ctx, cW, cH, spec, false);
 
-  // Optional split-slider right backdrop
   if (splitRightSpec && typeof splitPct === 'number') {
     const splitX = Math.round((clampSplitPercent(splitPct) / 100) * cW);
     ctx.save();
@@ -591,33 +777,19 @@ export function renderThumbnailPreviewCanvas(
     ctx.restore();
   }
 
-  const srcW =
-    cutoutOrOrig instanceof HTMLImageElement
-      ? cutoutOrOrig.naturalWidth || cutoutOrOrig.width
-      : cutoutOrOrig.width;
-  const srcH =
-    cutoutOrOrig instanceof HTMLImageElement
-      ? cutoutOrOrig.naturalHeight || cutoutOrOrig.height
-      : cutoutOrOrig.height;
-  if (srcW <= 0 || srcH <= 0) return;
-
-  const rect = computeCropSourceRect(srcW, srcH, targetWidth, targetHeight, crop);
-  const rotateTotal =
-    (crop.rotation || 0) +
-    (extras?.photoTransform?.rotateDeg || 0) +
-    (extras?.photoTransform?.straightenDeg || 0);
-  const flipX = Boolean(extras?.photoTransform?.flipX);
-
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  if (Math.abs(rotateTotal) > 0.01 || flipX) {
-    ctx.translate(cW / 2, cH / 2);
-    if (Math.abs(rotateTotal) > 0.01) ctx.rotate((rotateTotal * Math.PI) / 180);
-    if (flipX) ctx.scale(-1, 1);
-    ctx.translate(-cW / 2, -cH / 2);
+  const maskedLayer = renderMaskedSubjectLayer(
+    cW,
+    cH,
+    cutoutOrOrig,
+    targetWidth,
+    targetHeight,
+    crop,
+    extras,
+    originalPhoto
+  );
+  if (maskedLayer) {
+    ctx.drawImage(maskedLayer, 0, 0, cW, cH);
   }
-  ctx.drawImage(cutoutOrOrig, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, cW, cH);
-  ctx.restore();
 
   if (extras?.softLight?.enabled && extras.softLight.strength > 0) {
     try {

@@ -44,6 +44,7 @@ import { FaqSection } from './components/FaqSection';
 import { BottomCtaBanner } from './components/BottomCtaBanner';
 import { UiErrorBoundary } from './components/UiErrorBoundary';
 import { computeDesktopStudioLayout } from './utils/waitingUi';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
 const HelpCentreSection = React.lazy(() => import('./components/HelpCentreSection'));
 const HomeExploreSection = React.lazy(() => import('./components/HomeExploreSection'));
@@ -142,9 +143,21 @@ const PhotoReportPanel = React.lazy(() =>
 const BackgroundCompareModal = React.lazy(() =>
   import('./components/BackgroundCompareModal').then((m) => ({ default: m.BackgroundCompareModal }))
 );
-const TemplatesModal = React.lazy(() =>
-  import('./components/TemplatesModal').then((m) => ({ default: m.TemplatesModal }))
+const TemplatesModal = lazyWithRetry(
+  () => import('./components/TemplatesModal').then((m) => ({ default: m.TemplatesModal })),
+  'TemplatesModal'
 );
+const StudioExtrasSection = lazyWithRetry(
+  () => import('./components/StudioExtrasSection').then((m) => ({ default: m.StudioExtrasSection })),
+  'StudioExtrasSection'
+);
+import type { FormRulesApplyPatch } from './utils/formRulesParser';
+import {
+  applySharedPresetSafetyNote,
+  describeSharedPreset,
+  readSharedPresetFromSearch
+} from './utils/sharePreset';
+import type { SmartTipItem } from './utils/smartTips';
 import type { BackgroundStudioSectionProps } from './components/BackgroundStudioSection';
 import {
   DEFAULT_STUDIO_GRADIENT,
@@ -365,6 +378,9 @@ export function App() {
 
   const [theme, setTheme] = useState<'light' | 'dark'>(loadInitialTheme);
   const [activeStep, setActiveStep] = useState<StudioStepId>('upload');
+  const [sharedPresetNotice, setSharedPresetNotice] = useState<string[] | null>(null);
+  const sharedPresetAppliedRef = useRef(false);
+  const tipHighlightTimerRef = useRef<number | null>(null);
   const [showGuides, setShowGuides] = useState(() => Boolean(initialCountryPage));
   const [showCheckerboard, setShowCheckerboard] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -1461,6 +1477,48 @@ export function App() {
     ]
   );
 
+  useEffect(() => {
+    if (sharedPresetAppliedRef.current || typeof window === 'undefined') return;
+    const shared = readSharedPresetFromSearch(window.location.search);
+    if (!shared) return;
+    sharedPresetAppliedRef.current = true;
+    setSelectedPreset(shared.p);
+    if (shared.p === 'custom' && typeof shared.w === 'number' && typeof shared.h === 'number' && shared.u) {
+      setCustomWidth(shared.w);
+      setCustomHeight(shared.h);
+      setCustomUnit(shared.u);
+    }
+    if (shared.f) {
+      setExportFormat(shared.f);
+    }
+    if (typeof shared.kb === 'number') {
+      setDownloadPreset('custom_kb');
+      setCustomTargetKb(shared.kb);
+    }
+    if (shared.bg && !bgPolicy.isStrictOfficial) {
+      setBackgroundFillMode('solid');
+      if (shared.bg === 'custom' && shared.hex) {
+        setCustomColor(shared.hex);
+        setBgColor('custom');
+      } else {
+        setBgColor(shared.bg);
+      }
+    }
+    const desc = describeSharedPreset(shared);
+    const notes = [`Size: ${desc.size}`, `KB: ${desc.kb}`, `Format: ${desc.format}`, `BG: ${desc.background}`];
+    const safety = applySharedPresetSafetyNote(bgPolicy, shared);
+    if (safety) notes.push(safety);
+    setSharedPresetNotice(notes);
+  }, [bgPolicy]);
+
+  useEffect(() => {
+    return () => {
+      if (tipHighlightTimerRef.current) {
+        window.clearTimeout(tipHighlightTimerRef.current);
+      }
+    };
+  }, []);
+
   const bgPreviewOptions = useMemo(
     () =>
       buildBackgroundPreviewOptions({
@@ -1718,7 +1776,7 @@ export function App() {
     setTemplateFrameState({ ...DEFAULT_TEMPLATE_FRAME_STATE });
     setTemplatesModalOpen(false);
     setTemplateBeforeAfter(false);
-    if (!activeCountryPage) {
+    if (!activeCountryPage && !sharedPresetAppliedRef.current) {
       setSelectedPreset('original');
       setBgColor('white');
       setCustomColor('#FFFFFF');
@@ -2624,6 +2682,7 @@ export function App() {
 
   const backgroundStudioProps: BackgroundStudioSectionProps = {
     sourceCanvas: previewSourceCanvas,
+    originalPhoto: originalImage,
     targetWidth: outputDims.widthPx,
     targetHeight: outputDims.heightPx,
     crop,
@@ -2807,12 +2866,17 @@ export function App() {
     <div
       id="top"
       ref={studioShellRef}
-      className={`flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors ${
-        isStudioMode ? 'h-[100dvh] max-h-[100dvh] overflow-hidden' : 'min-h-screen'
-      }`}
+      className="flex flex-col min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"
     >
       <input ref={hiddenFileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/jpg" onChange={handleTopUploadFile} className="hidden" />
 
+      <div
+        className={
+          isStudioMode
+            ? 'h-[100dvh] min-h-[100dvh] max-h-[100dvh] shrink-0 flex flex-col overflow-hidden'
+            : 'contents'
+        }
+      >
       <Navbar
         hasPhoto={Boolean(originalImage)}
         theme={theme}
@@ -3618,6 +3682,97 @@ export function App() {
           <Footer onOpenModal={(type) => navigateInfoPage(type)} onNavigatePath={navigateRoute} />
         </>
       )}
+      </div>
+
+      {isStudioMode && (
+        <UiErrorBoundary
+          label="studio-extras"
+          fallback={
+            <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-6 text-center text-sm text-slate-600 dark:text-slate-300">
+              Studio helper tools could not load right now. Your photo studio is unaffected — refresh the page to try again.
+            </div>
+          }
+        >
+          <React.Suspense
+            fallback={
+              <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                Loading studio helper tools...
+              </div>
+            }
+          >
+            <StudioExtrasSection
+              sourceCanvas={previewSourceCanvas}
+              originalPhoto={originalImage}
+              backdropSpec={{
+                mode: backgroundFillMode,
+                solidHex: resolveSolidHexFromState(bgColor, customColor),
+                gradient: backgroundFillMode === 'gradient' ? studioGradient : undefined,
+                customImage: backgroundFillMode === 'image' ? customBgImage : null
+              }}
+              crop={crop}
+              extras={previewRenderExtras}
+              selectedPreset={selectedPreset}
+              customWidth={customWidth}
+              customHeight={customHeight}
+              customUnit={customUnit}
+              outputWidthPx={outputDims.widthPx}
+              outputHeightPx={outputDims.heightPx}
+              bgPolicy={bgPolicy}
+              activeStep={activeStep}
+              exportFormat={exportFormat}
+              downloadPreset={downloadPreset}
+              customTargetKb={customTargetKb}
+              bgColor={bgColor}
+              customColor={customColor}
+              sharedPresetNotice={sharedPresetNotice}
+              onApplyFormRules={(patch: FormRulesApplyPatch) => {
+                if (patch.selectedPreset) {
+                  setSelectedPreset(patch.selectedPreset);
+                }
+                if (typeof patch.customWidth === 'number') setCustomWidth(patch.customWidth);
+                if (typeof patch.customHeight === 'number') setCustomHeight(patch.customHeight);
+                if (patch.customUnit) setCustomUnit(patch.customUnit);
+                if (patch.exportFormat) setExportFormat(patch.exportFormat);
+                if (patch.downloadPreset) setDownloadPreset(patch.downloadPreset);
+                if (typeof patch.customTargetKb === 'number') {
+                  setCustomTargetKb(patch.customTargetKb);
+                }
+                if (!patch.backgroundBlockedByPolicy && patch.backgroundFillMode === 'solid') {
+                  setBackgroundFillMode('solid');
+                  if (patch.customColor) setCustomColor(patch.customColor);
+                  if (patch.bgColor) setBgColor(patch.bgColor);
+                }
+              }}
+              onShowMeTip={(tip: SmartTipItem) => {
+                setActiveStep(tip.step);
+                if (tip.id === 'brush-tricks' && cutoutData && !isProcessing && !isRunningMaxQuality) {
+                  setToolMode('hair-brush');
+                }
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                if (tipHighlightTimerRef.current) {
+                  window.clearTimeout(tipHighlightTimerRef.current);
+                }
+                window.setTimeout(() => {
+                  const target =
+                    (document.querySelector(tip.targetSelector) as HTMLElement | null) ||
+                    (tip.fallbackSelector
+                      ? (document.querySelector(tip.fallbackSelector) as HTMLElement | null)
+                      : null);
+                  if (!target) return;
+                  document
+                    .querySelectorAll('.cz-tip-highlight-ring')
+                    .forEach((el) => el.classList.remove('cz-tip-highlight-ring'));
+                  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  target.classList.add('cz-tip-highlight-ring');
+                  tipHighlightTimerRef.current = window.setTimeout(() => {
+                    target.classList.remove('cz-tip-highlight-ring');
+                  }, 2900);
+                }, 220);
+              }}
+            />
+          </React.Suspense>
+        </UiErrorBoundary>
+      )}
 
       <PrintSheetModal
         open={printSheetOpen}
@@ -3694,6 +3849,7 @@ export function App() {
         <ErrorBoundary
           variant="feature"
           featureName="Templates"
+          modalOverlay
           onClose={() => setTemplatesModalOpen(false)}
         >
           <React.Suspense

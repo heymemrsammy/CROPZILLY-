@@ -1481,7 +1481,7 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
                 )}
               </section>
             )}
-            <section className={`p-4 space-y-2.5 bg-blue-50/30 dark:bg-blue-950/20 ${isEditingLocked ? 'opacity-50 pointer-events-none select-none' : ''}`}>
+            <section data-tip-target="hair-controls" className={`p-4 space-y-2.5 bg-blue-50/30 dark:bg-blue-950/20 ${isEditingLocked ? 'opacity-50 pointer-events-none select-none' : ''}`}>
               {isSaudiAnyPage && (
                 <div
                   data-testid="saudi-hijab-refine-note"
@@ -1540,7 +1540,7 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
                 <input type="range" min={0} max={100} step={1} disabled={disabled} value={hairSettings.colorSpillRemoval} onChange={(e) => onHairSettingsChange({ ...hairSettings, colorSpillRemoval: Number(e.target.value) })} className="studio-slider w-full disabled:opacity-40" />
               </div>
 
-              <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2.5">
+              <div data-tip-target="hair-brush" className="pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2.5">
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
@@ -1640,7 +1640,7 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
               </label>
             </section>
 
-            <section className="p-4 lg:p-5 space-y-2.5 lg:space-y-3.5">
+            <section data-tip-target="photo-adjust" className="p-4 lg:p-5 space-y-2.5 lg:space-y-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <Sun className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-amber-500" />
@@ -1962,6 +1962,7 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
 
               <button
                 type="button"
+                data-tip-target="print-sheet-btn"
                 disabled={cropOrExportDisabled}
                 onClick={onOpenPrintSheet}
                 className={`w-full py-2.5 px-4 rounded-xl text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-40 ${

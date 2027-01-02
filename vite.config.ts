@@ -1,6 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
+import type {IncomingMessage, ServerResponse} from 'http';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
@@ -80,6 +81,41 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+        },
+      },
+      {
+        name: 'preview-strict-missing-assets',
+        configurePreviewServer(server) {
+          const distDir = path.resolve(rootDir, 'dist');
+          return () => {
+            server.middlewares.stack.unshift({
+              route: '',
+              handle(req: IncomingMessage, res: ServerResponse, next: () => void) {
+                const rawUrl = (req.url || '/').split('?')[0];
+                if (rawUrl.startsWith('/assets/')) {
+                  const candidate = path.resolve(distDir, '.' + rawUrl);
+                  const insideDist = candidate.startsWith(distDir + path.sep);
+                  if (!insideDist || !fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+                    res.statusCode = 404;
+                    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+                    res.setHeader('Cache-Control', 'no-store');
+                    res.end('Not Found');
+                    return;
+                  }
+                } else if (rawUrl === '/' || rawUrl.endsWith('.html')) {
+                  const origSetHeader = res.setHeader.bind(res);
+                  res.setHeader = (name: string, value: number | string | readonly string[]) => {
+                    if (name.toLowerCase() === 'cache-control') {
+                      return origSetHeader(name, 'no-cache, must-revalidate');
+                    }
+                    return origSetHeader(name, value);
+                  };
+                  origSetHeader('Cache-Control', 'no-cache, must-revalidate');
+                }
+                next();
+              },
+            });
+          };
         },
       },
     ],
