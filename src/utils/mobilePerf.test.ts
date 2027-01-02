@@ -6,12 +6,14 @@ import {
   MOBILE_INFERENCE_MAX_SIDE,
   MOBILE_OUTPUT_MAX_SIDE,
   computeConstrainedDimensions,
+  formatDurationMs,
   getInferenceMaxSide,
   getOutputMaxSide,
   releaseCanvas,
   resolveExportQuality,
   resolveSourceDimensionsForOutput,
   scheduleIdleTask,
+  shouldPreloadOnDeviceModel,
   shouldUseMobileBudget,
   yieldNextFrame
 } from './mobilePerf.ts';
@@ -159,4 +161,21 @@ test('resolveSourceDimensionsForOutput always prefers original naturalWidth x na
     { width: 1600, height: 1200 }
   );
   assert.deepEqual(resolveSourceDimensionsForOutput(null, null), { width: 413, height: 531 });
+});
+
+test('shouldPreloadOnDeviceModel allows desktop or Wi-Fi/ethernet and blocks mobile non-Wi-Fi and saveData', () => {
+  assert.equal(shouldPreloadOnDeviceModel({ viewportWidth: 1440, deviceMemory: 8, hardwareConcurrency: 8 }), true);
+  assert.equal(shouldPreloadOnDeviceModel({ viewportWidth: 1440, saveData: true }), false);
+  assert.equal(shouldPreloadOnDeviceModel({ viewportWidth: 360, connectionType: 'wifi' }), true);
+  assert.equal(shouldPreloadOnDeviceModel({ viewportWidth: 360, connectionType: 'cellular' }), false);
+  assert.equal(shouldPreloadOnDeviceModel({ viewportWidth: 360 }), false);
+  assert.equal(shouldPreloadOnDeviceModel({ viewportWidth: 360, connectionType: 'wifi', saveData: true }), false);
+});
+
+test('formatDurationMs formats sub-second and multi-second timings cleanly', () => {
+  assert.equal(formatDurationMs(0), '0 ms');
+  assert.equal(formatDurationMs(245.4), '245 ms');
+  assert.equal(formatDurationMs(1000), '1.00 s');
+  assert.equal(formatDurationMs(2840), '2.84 s');
+  assert.equal(formatDurationMs(-5), '0 ms');
 });

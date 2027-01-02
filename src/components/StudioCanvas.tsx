@@ -99,6 +99,8 @@ import {
   type PenSettings,
   type PenStroke
 } from '../utils/penLayer';
+import { formatDurationMs } from '../utils/mobilePerf';
+import { computeProcessingFrameBox, getShortWaitingWord } from '../utils/waitingUi';
 import { STUDIO_STEP_ITEMS } from './StudioStepBar';
 import { UiErrorBoundary } from './UiErrorBoundary';
 
@@ -323,6 +325,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [elapsedProcessingMs, setElapsedProcessingMs] = useState(0);
   const [splitPct, setSplitPct] = useState(50);
+  const [splitIsAnimating, setSplitIsAnimating] = useState(false);
   const splitDragRef = useRef(false);
   const [loupeState, setLoupeState] = useState<{
     active: boolean;
@@ -341,14 +344,36 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     setElapsedProcessingMs(0);
     const id = window.setInterval(() => {
       setElapsedProcessingMs(Date.now() - start);
-    }, 1000);
+    }, 250);
     return () => window.clearInterval(id);
   }, [isProcessing, isRunningMaxQuality]);
 
   useEffect(() => {
-    if (splitCompareActive) {
-      setSplitPct(50);
+    if (!splitCompareActive) {
+      setSplitIsAnimating(false);
+      return;
     }
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      setSplitPct(50);
+      setSplitIsAnimating(false);
+      return;
+    }
+    setSplitIsAnimating(true);
+    setSplitPct(0);
+    let rafId = 0;
+    rafId = window.requestAnimationFrame(() => {
+      setSplitPct(50);
+    });
+    const timer = window.setTimeout(() => {
+      setSplitIsAnimating(false);
+    }, 520);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timer);
+    };
   }, [splitCompareActive]);
 
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number; visible: boolean }>({
@@ -1205,6 +1230,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const handleSplitPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
+    setSplitIsAnimating(false);
     splitDragRef.current = true;
     const rect = e.currentTarget.parentElement?.getBoundingClientRect();
     if (rect && rect.width > 0) {
@@ -1230,6 +1256,59 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* noop */ }
   };
 
+  const handleSplitOverlayPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setSplitIsAnimating(false);
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width > 0) {
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      setSplitPct(Math.max(5, Math.min(95, pct)));
+    }
+    splitDragRef.current = true;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+  };
+
+  const handleSplitOverlayPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!splitDragRef.current) return;
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width > 0) {
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      setSplitPct(Math.max(5, Math.min(95, pct)));
+    }
+  };
+
+  const handleSplitKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 10 : 2;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      setSplitIsAnimating(false);
+      setSplitPct((p) => Math.max(5, Math.min(95, Math.round(p - step))));
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      setSplitIsAnimating(false);
+      setSplitPct((p) => Math.max(5, Math.min(95, Math.round(p + step))));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      e.stopPropagation();
+      setSplitIsAnimating(false);
+      setSplitPct(5);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      e.stopPropagation();
+      setSplitIsAnimating(false);
+      setSplitPct(95);
+    } else if (e.key === 'Escape' && splitCompareActive && onToggleSplitCompare) {
+      e.preventDefault();
+      e.stopPropagation();
+      onToggleSplitCompare();
+    }
+  };
+
   const activeToolSizePx =
     toolMode === 'pen'
       ? penSettings.style === 'highlighter'
@@ -1249,6 +1328,21 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   })();
 
   const busyProcessing = isProcessing || isRunningMaxQuality;
+  const isMobileProcessingViewport =
+    (typeof window !== 'undefined' ? window.innerWidth : stageSize.width) < 768;
+  const origWForRatio = originalImage?.naturalWidth || originalImage?.width || 0;
+  const origHForRatio = originalImage?.naturalHeight || originalImage?.height || 0;
+  const photoAspectRatio =
+    origWForRatio > 0 && origHForRatio > 0
+      ? origWForRatio / origHForRatio
+      : effectivePreviewAspectRatio;
+  const processingBox = computeProcessingFrameBox(
+    stageSize.width,
+    stageSize.height,
+    isMobileProcessingViewport,
+    photoAspectRatio
+  );
+  const shortWaitingWord = busyProcessing ? getShortWaitingWord(elapsedProcessingMs) : '';
   const previewBox = computeFittedPreviewBox(
     stageSize.width,
     stageSize.height,
@@ -1358,16 +1452,21 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             {cutoutData && (
               <button
                 type="button"
-                onClick={onToggleComparison}
-                title="Compare Before (initial cutout) and After (your edits)"
+                data-testid="desktop-before-after-btn"
+                aria-pressed={splitCompareActive}
+                onClick={() => {
+                  if (onToggleSplitCompare) onToggleSplitCompare();
+                  else onToggleComparison();
+                }}
+                title="Compare original uploaded photo (Before) and edited result (After)"
                 className={`hidden md:inline-flex px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold items-center gap-1.5 whitespace-nowrap transition-colors ${
-                  comparisonMode === 'before'
-                    ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                  splitCompareActive
+                    ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 ring-1 ring-blue-600/20'
                     : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
                 }`}
               >
                 <Columns2 className="w-3.5 h-3.5" />
-                <span>{comparisonMode === 'before' ? 'Before' : 'Before / After'}</span>
+                <span>{splitCompareActive ? 'Close' : 'Before / After'}</span>
               </button>
             )}
           </div>
@@ -1482,17 +1581,19 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             data-testid="studio-zoom-wrapper"
             className={`relative flex items-center justify-center ${isGesturing ? 'transition-none' : 'transition-transform duration-150 ease-out'}`}
             style={{
-              transform: `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})`,
+              transform: busyProcessing ? 'translate(0px, 0px) scale(1)' : `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})`,
               transformOrigin: 'center center'
             }}
           >
             <div
               data-testid="studio-preview-card"
-              className={`relative overflow-hidden ${showLiveTemplateFrame ? 'bg-transparent shadow-none ring-0' : 'rounded-xl shadow-2xl ring-1 ring-slate-900/15 dark:ring-white/10'} transition-all duration-200 ease-out`}
+              className={`relative overflow-hidden ${showLiveTemplateFrame && !busyProcessing ? 'bg-transparent shadow-none ring-0' : 'rounded-xl shadow-2xl ring-1 ring-slate-900/15 dark:ring-white/10'} transition-all duration-200 ease-out`}
               style={{
-                width: `${previewBox.width}px`,
-                padding: borderPadPx > 0 ? `${borderPadPx}px` : undefined,
-                backgroundColor: showLiveTemplateFrame
+                width: `${busyProcessing ? processingBox.width : previewBox.width}px`,
+                padding: !busyProcessing && borderPadPx > 0 ? `${borderPadPx}px` : undefined,
+                backgroundColor: busyProcessing
+                  ? 'transparent'
+                  : showLiveTemplateFrame
                   ? 'transparent'
                   : border.style === 'black'
                   ? '#000000'
@@ -1500,9 +1601,30 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               }}
             >
               <div
-                className={`relative w-full overflow-hidden ${showLiveTemplateFrame ? 'bg-transparent' : forceCheckerboard ? 'bg-checkered' : 'bg-white'}`}
-                style={{ aspectRatio: `${effectivePreviewAspectRatio}` }}
+                data-testid="studio-preview-frame"
+                className={`relative w-full overflow-hidden ${
+                  busyProcessing
+                    ? 'bg-transparent'
+                    : showLiveTemplateFrame
+                    ? 'bg-transparent'
+                    : forceCheckerboard
+                    ? 'bg-checkered'
+                    : 'bg-white'
+                }`}
+                style={
+                  busyProcessing
+                    ? { aspectRatio: `${photoAspectRatio}` }
+                    : { aspectRatio: `${effectivePreviewAspectRatio}` }
+                }
               >
+                {busyProcessing && originalImage && (
+                  <img
+                    src={originalImage.src}
+                    alt="Processing preview"
+                    data-testid="processing-full-photo"
+                    className="pointer-events-none select-none relative z-[1] w-full h-full object-contain block"
+                  />
+                )}
                 <canvas
                   ref={canvasRef}
                   onPointerDown={handlePointerDown}
@@ -1518,7 +1640,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                     }
                   }}
                   style={{ imageRendering: viewZoom >= 3 ? 'pixelated' : 'auto' }}
-                  className={`w-full h-full block touch-none ${showLiveTemplateFrame ? 'opacity-0' : ''} ${
+                  className={`${busyProcessing && originalImage ? 'hidden' : 'w-full h-full block'} touch-none ${showLiveTemplateFrame ? 'opacity-0' : ''} ${
                     eyedropperActive
                       ? 'cursor-crosshair'
                       : effectivePanMode || viewZoom > 1.01
@@ -1544,11 +1666,19 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                 {splitCompareActive && originalImage && !isProcessing && !isRunningMaxQuality && (
                   <div
                     data-testid="before-after-split-overlay"
-                    className="absolute inset-0 z-10 overflow-hidden select-none"
+                    onPointerDown={handleSplitOverlayPointerDown}
+                    onPointerMove={handleSplitOverlayPointerMove}
+                    onPointerUp={handleSplitPointerUp}
+                    onPointerCancel={handleSplitPointerUp}
+                    className="absolute inset-0 z-10 overflow-hidden select-none cursor-ew-resize touch-none animate-studio-fade"
                     style={{ transform: `scale(${1})`, transformOrigin: 'center center' }}
                   >
                     <div
-                      className="pointer-events-none absolute inset-0"
+                      className={`pointer-events-none absolute inset-0 ${
+                        splitIsAnimating
+                          ? 'transition-[clip-path] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
+                          : ''
+                      }`}
                       style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
                     >
                       <canvas ref={splitBeforeCanvasRef} className="w-full h-full block" />
@@ -1557,20 +1687,25 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                     <div
                       data-testid="before-after-split-handle"
                       role="slider"
-                      aria-label="Drag to compare before and after"
+                      aria-label="Compare before and after"
                       aria-valuemin={5}
                       aria-valuemax={95}
                       aria-valuenow={Math.round(splitPct)}
                       tabIndex={0}
+                      onKeyDown={handleSplitKeyDown}
                       onPointerDown={handleSplitPointerDown}
                       onPointerMove={handleSplitPointerMove}
                       onPointerUp={handleSplitPointerUp}
                       onPointerCancel={handleSplitPointerUp}
-                      className="absolute top-0 bottom-0 -ml-3 w-6 flex items-center justify-center cursor-ew-resize touch-none z-20"
+                      className={`group absolute top-0 bottom-0 -ml-3 w-6 flex items-center justify-center cursor-ew-resize touch-none z-20 focus:outline-none ${
+                        splitIsAnimating
+                          ? 'transition-[left] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
+                          : ''
+                      }`}
                       style={{ left: `${splitPct}%` }}
                     >
                       <div className="w-0.5 h-full bg-white shadow-[0_0_8px_rgba(15,23,42,0.85)]" />
-                      <div className="absolute w-8 h-8 rounded-full bg-white border-2 border-blue-600 shadow-lg flex items-center justify-center text-blue-700">
+                      <div className="absolute w-8 h-8 rounded-full bg-white border-2 border-blue-600 shadow-lg flex items-center justify-center text-blue-700 group-focus-visible:ring-4 group-focus-visible:ring-blue-500/45">
                         <MoveHorizontal className="w-4 h-4" />
                       </div>
                     </div>
@@ -1693,12 +1828,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                   </div>
                 )}
 
-                {/* Large clear photo (≥90% preview area) + scan beam + hair outline & particles + compact single-line rotating text + delayed Cancel */}
-                {(isProcessing || isRunningMaxQuality) && (
+                {/* Enlarged processing frame + scan beam + hair outline & lower short-word chip */}
+                {busyProcessing && (
                   <div
                     data-testid="studio-processing-overlay"
-                    className="pointer-events-none absolute inset-0 bg-slate-950/24 flex flex-col justify-between p-2.5 sm:p-4 overflow-hidden animate-studio-fade"
-                    style={{ transform: `scale(${1 / viewZoom})`, transformOrigin: 'center center' }}
+                    className="pointer-events-none absolute inset-0 z-[2] bg-slate-950/24 flex flex-col justify-between p-2.5 sm:p-4 overflow-hidden animate-studio-fade"
+                    style={{ transform: 'scale(1)', transformOrigin: 'center center' }}
                   >
                     {/* Top-to-bottom glowing scan runner */}
                     <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
@@ -1744,8 +1879,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                       </div>
                     </div>
 
-                    {/* Hair outline + particles remain clipped inside the frame */}
-                    <div className="flex-1 min-h-0" />
+                    {/* Lower chip over photo changing every 2 seconds */}
+                    <div className="relative z-[3] flex items-end justify-center pb-2 sm:pb-4">
+                      <div
+                        data-testid="processing-short-word-chip"
+                        key={shortWaitingWord}
+                        className="px-3.5 py-1.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-cyan-300/40 shadow-[0_4px_20px_rgba(15,23,42,0.45)] text-xs sm:text-sm font-semibold text-white tracking-wide cz-wait-msg-in"
+                      >
+                        {shortWaitingWord}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1820,20 +1963,6 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           </div>
         )}
 
-        {/* Desktop Progress Meter (bottom-right above zoom buttons bar) */}
-        {busyProcessing && (
-          <UiErrorBoundary label="progress-meter-desktop">
-            <Suspense fallback={null}>
-              <ProgressMeter
-                progress={progress}
-                elapsedMs={elapsedProcessingMs}
-                isRunningMaxQuality={isRunningMaxQuality}
-                variant="desktop"
-              />
-            </Suspense>
-          </UiErrorBoundary>
-        )}
-
         {/* Zilly Helper Bot (appears after background removal, lazy-loaded with error boundary) */}
         {cutoutData && !busyProcessing && (
           <UiErrorBoundary label="zilly-helper">
@@ -1859,6 +1988,25 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         )}
 
       </div>
+
+      {/* Desktop Progress Meter (bottom-right strip strictly above zoom buttons, never covering photo) */}
+      {busyProcessing && (
+        <div
+          data-testid="progress-meter-desktop-bar"
+          className="hidden md:flex shrink-0 items-center justify-end px-3 sm:px-4 py-1.5 bg-slate-100 dark:bg-slate-950 border-t border-slate-200/80 dark:border-slate-800/80"
+        >
+          <UiErrorBoundary label="progress-meter-desktop">
+            <Suspense fallback={null}>
+              <ProgressMeter
+                progress={progress}
+                elapsedMs={elapsedProcessingMs}
+                isRunningMaxQuality={isRunningMaxQuality}
+                variant="desktop"
+              />
+            </Suspense>
+          </UiErrorBoundary>
+        </div>
+      )}
 
       {/* Mobile Progress Meter (under the photo, never overlapping image or buttons) */}
       {busyProcessing && (
@@ -2042,7 +2190,36 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                 {cutoutData.debugInfo.engineUsed || (cutoutData.usedLocalFallback ? cutoutData.mattingEngineLabel : 'Cloud HD')}
               </span>
             </span>
+            <span>
+              <strong>Total time:</strong>{' '}
+              <span data-testid="details-total-time" className="text-slate-900 dark:text-white font-semibold">
+                {formatDurationMs(cutoutData.debugInfo.totalTimeMs ?? cutoutData.inferenceTimeMs)}
+              </span>
+            </span>
           </div>
+
+          {cutoutData.debugInfo.stageTimings && cutoutData.debugInfo.stageTimings.length > 0 && (
+            <div
+              data-testid="details-stage-timings"
+              className="p-2 rounded bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 space-y-1"
+            >
+              <div className="font-sans font-semibold text-slate-800 dark:text-slate-100">Stage timings:</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
+                {cutoutData.debugInfo.stageTimings.map((item, idx) => (
+                  <div key={`${idx}-${item.stage}`} className="flex items-center justify-between gap-2">
+                    <span className="truncate">
+                      {item.stage}
+                      {item.status && item.status !== 'ok' ? ` (${item.status})` : ''}
+                      {item.detail ? ` — ${item.detail}` : ''}:
+                    </span>
+                    <span className="font-semibold text-slate-900 dark:text-white shrink-0">
+                      {formatDurationMs(item.durationMs)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {cutoutData.debugInfo.skippedHigherEngines && cutoutData.debugInfo.skippedHigherEngines.length > 0 && (
             <div

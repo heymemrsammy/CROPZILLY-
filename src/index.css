@@ -88,6 +88,22 @@ input[type="range"].studio-slider::-moz-range-thumb {
   cursor: pointer;
 }
 
+@media (min-width: 1024px) {
+  input[type="range"].studio-slider {
+    height: 7px;
+  }
+
+  input[type="range"].studio-slider::-webkit-slider-thumb {
+    width: 19px;
+    height: 19px;
+  }
+
+  input[type="range"].studio-slider::-moz-range-thumb {
+    width: 19px;
+    height: 19px;
+  }
+}
+
 /* Subtle studio animations (CSS transform & opacity only) */
 @keyframes studio-fade-in {
   from { opacity: 0; transform: translate3d(0, 4px, 0); }

@@ -1,40 +1,47 @@
-import React from 'react';
+import React, { useMemo, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { StudioProgress } from '../types';
-import { computeProgressMeterState, getWaitingMessage } from '../utils/waitingUi';
+import {
+  WAITING_MESSAGES,
+  WAITING_MESSAGE_INTERVAL_MS,
+  ensureShuffledSequenceLength
+} from '../utils/waitingUi';
 
 export interface WaitingMessageStripProps {
-  progress: StudioProgress | null;
+  progress?: StudioProgress | null;
   elapsedMs: number;
-  isRunningMaxQuality: boolean;
+  isRunningMaxQuality?: boolean;
   onCancel?: () => void;
 }
 
 const WaitingMessageStrip: React.FC<WaitingMessageStripProps> = ({
-  progress,
   elapsedMs,
-  isRunningMaxQuality,
   onCancel
 }) => {
-  const state = computeProgressMeterState(progress, elapsedMs, isRunningMaxQuality);
-  const message = getWaitingMessage(elapsedMs, state.percent);
+  const stepIndex = Math.max(0, Math.floor(Math.max(0, elapsedMs) / WAITING_MESSAGE_INTERVAL_MS));
+  const deckRef = useRef<string[]>([]);
+
+  const message = useMemo(() => {
+    deckRef.current = ensureShuffledSequenceLength(deckRef.current, stepIndex, WAITING_MESSAGES);
+    return deckRef.current[stepIndex] ?? WAITING_MESSAGES[0];
+  }, [stepIndex]);
 
   return (
     <div
       role="status"
       aria-live="polite"
       data-testid="waiting-message-strip"
-      className="shrink-0 px-2.5 sm:px-4 py-1.5 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 transition-colors"
+      className="w-full shrink-0 px-3 sm:px-5 py-2 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 transition-colors"
     >
-      <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+      <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden">
         <span
           aria-hidden="true"
-          className="w-2 h-2 rounded-full shrink-0 bg-gradient-to-tr from-[#00c6ff] via-[#3b3bff] to-[#ff3d9a] cz-dot-pulse"
+          className="w-2.5 h-2.5 rounded-full shrink-0 bg-gradient-to-tr from-[#00c6ff] via-[#3b3bff] to-[#ff3d9a] cz-dot-pulse"
         />
         <p
-          key={message}
+          key={`${stepIndex}-${message}`}
           data-testid="waiting-message-text"
-          className="text-xs sm:text-[13px] font-semibold text-slate-800 dark:text-slate-100 truncate cz-wait-msg-in"
+          className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 leading-snug cz-wait-msg-in"
         >
           {message}
         </p>

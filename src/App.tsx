@@ -43,6 +43,7 @@ import { ContentSection } from './components/ContentSection';
 import { FaqSection } from './components/FaqSection';
 import { BottomCtaBanner } from './components/BottomCtaBanner';
 import { UiErrorBoundary } from './components/UiErrorBoundary';
+import { computeDesktopStudioLayout } from './utils/waitingUi';
 
 const HelpCentreSection = React.lazy(() => import('./components/HelpCentreSection'));
 const HomeExploreSection = React.lazy(() => import('./components/HomeExploreSection'));
@@ -489,6 +490,28 @@ export function App() {
   const hasSessionStrokes = hasManualSessionStrokes(manualToolSession);
   const [splitCompareActive, setSplitCompareActive] = useState(false);
   const [studioViewZoom, setStudioViewZoom] = useState(1);
+  const desktopPairRef = useRef<HTMLDivElement | null>(null);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  const [desktopPairSize, setDesktopPairSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? Math.max(840, window.innerWidth - 56) : 1224,
+    height: typeof window !== 'undefined' ? Math.max(400, window.innerHeight - 64) : 704
+  }));
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const handleToggleSplitCompare = useCallback(() => {
+    setSplitCompareActive((prev) => {
+      const next = !prev;
+      if (next) setComparisonMode('after');
+      return next;
+    });
+  }, []);
   const toolSessionSnapshotRef = useRef<{
     delta: Int16Array | null;
     undoStack: Int16Array[];
@@ -2558,6 +2581,29 @@ export function App() {
   };
 
   const isStudioMode = Boolean(originalImage) && !activeInfoPage;
+
+  useEffect(() => {
+    const el = desktopPairRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        setDesktopPairSize((prev) =>
+          prev.width === w && prev.height === h ? prev : { width: w, height: h }
+        );
+      }
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (ro) ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [isStudioMode]);
+
   const brushDisabled = !cutoutData || isProcessing || isRunningMaxQuality;
   const penDisabled = !originalImage || isProcessing || isRunningMaxQuality;
 
@@ -2953,8 +2999,39 @@ export function App() {
             </StudioToolButton>
           </aside>
 
+          {/* Desktop (>=1024px) centred pair: canvas column sized to photo + editing panel 420–640px */}
+          {(() => {
+            const isDesktopViewport = viewportWidth >= 1024;
+            const origW = originalImage?.naturalWidth || originalImage?.width || 0;
+            const origH = originalImage?.naturalHeight || originalImage?.height || 0;
+            const activeBusy = isProcessing || isRunningMaxQuality;
+            const activeRatio =
+              activeBusy && origW > 0 && origH > 0
+                ? origW / origH
+                : outputDims.widthPx > 0 && outputDims.heightPx > 0
+                ? outputDims.widthPx / outputDims.heightPx
+                : origW > 0 && origH > 0
+                ? origW / origH
+                : 4 / 5;
+            const estChromeH = activeBusy ? 240 : 148;
+            const estStageH = Math.max(240, desktopPairSize.height - estChromeH);
+            const desktopLayout = computeDesktopStudioLayout(
+              desktopPairSize.width,
+              estStageH,
+              activeRatio
+            );
+            return (
+          <div
+            ref={desktopPairRef}
+            data-testid="desktop-studio-pair"
+            className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row lg:items-stretch lg:justify-center overflow-hidden bg-slate-100 dark:bg-slate-950"
+          >
           {/* Centre Canvas (~45dvh on mobile < 768px in 100dvh flex column so settings fill all remaining height) */}
-          <main className="h-[45dvh] shrink-0 md:h-auto md:flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          <main
+            data-testid="studio-canvas-column"
+            className="h-[45dvh] shrink-0 md:h-auto md:flex-1 lg:flex-none min-w-0 min-h-0 flex flex-col overflow-hidden lg:border-l lg:border-slate-200 dark:lg:border-slate-800"
+            style={isDesktopViewport ? { width: `${desktopLayout.canvasWidth}px` } : undefined}
+          >
             <StudioCanvas
               originalImage={originalImage}
               cutoutData={editingEnabled ? cutoutData : null}
@@ -3026,7 +3103,7 @@ export function App() {
               penSettings={penSettings}
               onPenStrokeCommit={handlePenStrokeCommit}
               splitCompareActive={splitCompareActive}
-              onToggleSplitCompare={() => setSplitCompareActive((v) => !v)}
+              onToggleSplitCompare={handleToggleSplitCompare}
               viewZoomOverride={studioViewZoom}
               onViewZoomChange={setStudioViewZoom}
               hideMobileStepNav={isMobileInline ? true : manualToolPanelOpen}
@@ -3077,7 +3154,7 @@ export function App() {
                       type="button"
                       data-testid="mobile-before-after-btn"
                       aria-pressed={splitCompareActive}
-                      onClick={() => setSplitCompareActive((v) => !v)}
+                      onClick={handleToggleSplitCompare}
                       className={`h-9 px-3 rounded-xl text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap shrink-0 ${
                         splitCompareActive ? 'before-after-colour-btn-active' : 'before-after-colour-btn'
                       }`}
@@ -3254,7 +3331,11 @@ export function App() {
           )}
 
           {/* Desktop Right Settings / Manual Tool Settings Panel */}
-          <aside className="hidden lg:flex w-[332px] xl:w-[356px] shrink-0 flex-col min-h-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden transition-colors">
+          <aside
+            data-testid="studio-editing-panel"
+            className="hidden lg:flex shrink-0 flex-col min-h-0 border-l border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden transition-colors"
+            style={isDesktopViewport ? { width: `${desktopLayout.panelWidth}px` } : undefined}
+          >
             {manualToolPanelOpen && activeManualTool ? (
               <ManualToolPanel
                 variant="desktop-panel"
@@ -3284,6 +3365,9 @@ export function App() {
               <StudioControls {...controlsProps} />
             )}
           </aside>
+          </div>
+            );
+          })()}
 
           {/* Compact floating toolbar shown after tapping Choose while tool stays active */}
           {floatingToolBarVisible && activeManualTool && (

@@ -226,11 +226,11 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
   return (
     <section
       data-testid="background-studio-section"
-      className="p-4 space-y-3"
+      className="p-4 lg:p-5 space-y-3 lg:space-y-4"
     >
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Background Studio
           </h3>
         </div>
@@ -272,20 +272,20 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
       )}
 
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+        <span className="text-[11px] lg:text-xs font-medium text-slate-600 dark:text-slate-300">
           Live Previews
         </span>
         {!policy.isStrictOfficial ? (
           <div
             aria-label="Preview grid count"
-            className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5 text-[10px] font-bold"
+            className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5 text-[10px] lg:text-xs font-bold"
           >
             {([4, 6, 8] as PreviewCountOption[]).map((cnt) => (
               <button
                 key={cnt}
                 type="button"
                 onClick={() => onPreviewCountChange(cnt)}
-                className={`px-2 py-0.5 rounded-md tabular-nums transition-colors ${
+                className={`px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-md tabular-nums transition-colors ${
                   previewCount === cnt
                     ? 'bg-blue-600 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -296,7 +296,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
             ))}
           </div>
         ) : (
-          <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+          <span className="text-[10px] lg:text-xs font-semibold text-amber-700 dark:text-amber-300">
             Preset colours only
           </span>
         )}
@@ -304,7 +304,13 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
 
       <div
         data-testid="bg-studio-preview-grid"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-2"
+        className={`grid grid-cols-2 gap-2 lg:gap-3 ${
+          previewCount === 4
+            ? 'lg:grid-cols-2'
+            : previewCount === 6
+            ? 'lg:grid-cols-3'
+            : 'lg:grid-cols-4'
+        }`}
       >
         {previewOptions.map((opt) => {
           const isSelected = activeOptionId === opt.id;
@@ -315,7 +321,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
               type="button"
               onClick={() => onSelectPreviewOption(opt)}
               title={opt.hex ? `${opt.label} (${opt.hex})` : opt.label}
-              className={`group relative rounded-lg border p-1 text-left transition-all duration-150 ${
+              className={`group relative rounded-lg border p-1 lg:p-1.5 text-left transition-all duration-150 ${
                 isSelected
                   ? 'border-blue-600 ring-2 ring-blue-600/20 bg-blue-50/70 dark:bg-blue-950/40'
                   : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 hover:border-blue-400'
@@ -328,16 +334,16 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
                 targetHeight={targetHeight}
                 crop={crop}
                 extras={extras}
-                longSidePx={88}
+                longSidePx={148}
                 className="w-full rounded-md border border-slate-200/70 dark:border-slate-700"
               />
-              <div className="mt-1 px-0.5 flex items-center justify-between gap-1">
-                <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+              <div className="mt-1 lg:mt-1.5 px-0.5 flex items-center justify-between gap-1">
+                <span className="text-[10px] lg:text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
                   {opt.label}
                 </span>
                 {isSelected && (
-                  <span className="w-3.5 h-3.5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
-                    <Check className="w-2.5 h-2.5" />
+                  <span className="w-3.5 h-3.5 lg:w-4 lg:h-4 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
+                    <Check className="w-2.5 h-2.5 lg:w-3 lg:h-3" />
                   </span>
                 )}
               </div>
@@ -479,10 +485,10 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
 
           {backgroundFillMode === 'solid' && (
             <div className="space-y-2.5">
-              <form onSubmit={handleHexSubmit} className="flex items-center gap-1.5">
+              <form onSubmit={handleHexSubmit} className="flex items-center gap-1.5 lg:gap-2">
                 <label
                   title="Colour picker"
-                  className="w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-600 cursor-pointer shrink-0 overflow-hidden shadow-xs"
+                  className="w-8 h-8 lg:w-10 lg:h-10 rounded-lg border border-slate-300 dark:border-slate-600 cursor-pointer shrink-0 overflow-hidden shadow-xs"
                   style={{ backgroundColor: currentSolidHex }}
                 >
                   <input
@@ -507,12 +513,12 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
                     if (hexError) setHexError(null);
                   }}
                   placeholder="#FFFFFF"
-                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono text-slate-800 dark:text-slate-100 uppercase"
+                  className="flex-1 min-w-0 px-2.5 lg:px-3 py-1.5 lg:py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs lg:text-sm font-mono text-slate-800 dark:text-slate-100 uppercase"
                 />
 
                 <button
                   type="submit"
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-[11px] font-semibold shrink-0"
+                  className="px-2.5 lg:px-3.5 py-1.5 lg:py-2 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-[11px] lg:text-xs font-semibold shrink-0"
                 >
                   Apply
                 </button>
@@ -523,7 +529,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
                   aria-pressed={eyedropperActive}
                   title="Pick colour from photo"
                   aria-label="Eyedropper colour sampler"
-                  className={`p-1.5 rounded-lg border shrink-0 transition-colors ${
+                  className={`p-1.5 lg:p-2 rounded-lg border shrink-0 transition-colors ${
                     eyedropperActive
                       ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -538,7 +544,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
                   aria-pressed={isSavedCurrent}
                   title={isSavedCurrent ? 'Remove saved colour' : 'Save colour'}
                   aria-label={isSavedCurrent ? 'Remove saved colour' : 'Save colour'}
-                  className={`p-1.5 rounded-lg border shrink-0 transition-colors ${
+                  className={`p-1.5 lg:p-2 rounded-lg border shrink-0 transition-colors ${
                     isSavedCurrent
                       ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-300'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -549,7 +555,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
               </form>
 
               {eyedropperActive && (
-                <div className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-[11px] text-blue-800 dark:text-blue-200 flex items-center justify-between gap-2">
+                <div className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-[11px] lg:text-xs text-blue-800 dark:text-blue-200 flex items-center justify-between gap-2">
                   <span>Click any spot on the main photo canvas to sample its colour.</span>
                   <button
                     type="button"
@@ -562,15 +568,15 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
               )}
 
               {hexError && (
-                <p className="text-[11px] text-red-600 dark:text-red-400">{hexError}</p>
+                <p className="text-[11px] lg:text-xs text-red-600 dark:text-red-400">{hexError}</p>
               )}
 
               {savedColors.length > 0 && (
-                <div className="space-y-1">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <div className="space-y-1.5">
+                  <div className="text-[10px] lg:text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Saved Colours
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 lg:gap-2">
                     {savedColors.map((hex) => (
                       <div key={hex} className="inline-flex items-center group">
                         <button
@@ -578,7 +584,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
                           onClick={() => onApplySolidHex(hex)}
                           title={`Use saved ${hex}`}
                           aria-label={`Use saved colour ${hex}`}
-                          className={`w-6 h-6 rounded-md border transition-transform hover:scale-105 ${
+                          className={`w-6 h-6 lg:w-9 lg:h-9 rounded-md border transition-transform hover:scale-105 ${
                             currentSolidHex === hex
                               ? 'border-blue-600 ring-2 ring-blue-600/25'
                               : 'border-slate-300 dark:border-slate-600'
@@ -601,11 +607,11 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
               )}
 
               {recentColors.length > 0 && (
-                <div className="space-y-1">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <div className="space-y-1.5">
+                  <div className="text-[10px] lg:text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Recent Colours
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 lg:gap-2">
                     {recentColors.map((hex) => (
                       <button
                         key={hex}
@@ -613,7 +619,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
                         onClick={() => onApplySolidHex(hex)}
                         title={`Recent ${hex}`}
                         aria-label={`Use recent colour ${hex}`}
-                        className={`w-6 h-6 rounded-full border transition-transform hover:scale-105 ${
+                        className={`w-6 h-6 lg:w-9 lg:h-9 rounded-full border transition-transform hover:scale-105 ${
                           currentSolidHex === hex
                             ? 'border-blue-600 ring-2 ring-blue-600/25'
                             : 'border-slate-300 dark:border-slate-600'
@@ -629,7 +635,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
 
           {backgroundFillMode === 'gradient' && policy.allowGradient && (
             <div data-testid="bg-studio-gradient-panel" className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5 lg:gap-2">
                 {STUDIO_GRADIENT_PRESETS.map((g) => {
                   const active = studioGradient.id === g.id;
                   return (
@@ -637,14 +643,14 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
                       key={g.id}
                       type="button"
                       onClick={() => onStudioGradientChange({ ...g })}
-                      className={`p-1.5 rounded-lg border text-left flex items-center gap-2 transition-colors ${
+                      className={`p-1.5 lg:p-2 rounded-lg border text-left flex items-center gap-2 transition-colors ${
                         active
                           ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-200'
                           : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
                       }`}
                     >
                       <span
-                        className="w-5 h-5 rounded-md border border-slate-300 dark:border-slate-600 shrink-0"
+                        className="w-5 h-5 lg:w-7 lg:h-7 rounded-md border border-slate-300 dark:border-slate-600 shrink-0"
                         style={{
                           background:
                             g.style === 'radial'
@@ -652,7 +658,7 @@ export const BackgroundStudioSection: React.FC<BackgroundStudioSectionProps> = (
                               : `linear-gradient(180deg, ${g.innerHex}, ${g.outerHex})`
                         }}
                       />
-                      <span className="text-[11px] font-semibold truncate">{g.label}</span>
+                      <span className="text-[11px] lg:text-xs font-semibold truncate">{g.label}</span>
                     </button>
                   );
                 })}

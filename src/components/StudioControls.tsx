@@ -897,10 +897,10 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
 
         {activeStep === 'crop' && (
           <>
-            <section className="p-4 space-y-2.5">
+            <section className="p-4 lg:p-5 space-y-2.5 lg:space-y-3.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Photo Size (300 DPI)</h3>
-                <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">{targetWidth} × {targetHeight} px</span>
+                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Photo Size (300 DPI)</h3>
+                <span className="text-[11px] lg:text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">{targetWidth} × {targetHeight} px</span>
               </div>
 
               {isNoManualCrop && (
@@ -1104,7 +1104,7 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
                 </div>
               )}
 
-              <div className={`grid grid-cols-2 gap-1.5 ${isNoManualCrop ? 'opacity-45 pointer-events-none select-none' : ''}`}>
+              <div className={`grid grid-cols-2 gap-1.5 lg:gap-2.5 ${isNoManualCrop ? 'opacity-45 pointer-events-none select-none' : ''}`}>
                 {STANDARD_SIZES.map((preset) => {
                   const active = selectedPreset === preset.id;
                   return (
@@ -1113,14 +1113,14 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
                       type="button"
                       disabled={isNoManualCrop}
                       onClick={() => onSelectPreset(preset.id)}
-                      className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
+                      className={`px-2.5 lg:px-3 py-2 lg:py-2.5 rounded-lg border text-left transition-all ${
                         active
                           ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 ring-1 ring-blue-600/20'
                           : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 text-slate-700 dark:text-slate-200'
                       }`}
                     >
-                      <div className="text-xs font-bold leading-tight">{preset.shortLabel}</div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">{preset.dimensionsLabel}</div>
+                      <div className="text-xs lg:text-sm font-bold leading-tight">{preset.shortLabel}</div>
+                      <div className="text-[10px] lg:text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono">{preset.dimensionsLabel}</div>
                     </button>
                   );
                 })}
@@ -1611,22 +1611,22 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
               </div>
             </section>
 
-            <section className="p-4 space-y-2.5">
+            <section className="p-4 lg:p-5 space-y-2.5 lg:space-y-3.5">
               <div className="flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Body, Face & Clothes Edges</h3>
+                <SlidersHorizontal className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-slate-400" />
+                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Body, Face & Clothes Edges</h3>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 lg:gap-4">
                 <div>
-                  <div className="flex justify-between text-[11px] mb-0.5">
+                  <div className="flex justify-between text-[11px] lg:text-xs mb-1">
                     <span className="font-medium text-slate-600 dark:text-slate-300">Edge Cleanup</span>
                     <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{bodySettings.cleanupPx > 0 ? '+' : ''}{bodySettings.cleanupPx.toFixed(1)}</span>
                   </div>
                   <input type="range" min={-3} max={3} step={0.1} disabled={disabled} value={bodySettings.cleanupPx} onChange={(e) => onBodySettingsChange({ ...bodySettings, cleanupPx: Number(e.target.value) })} className="studio-slider w-full disabled:opacity-40" />
                 </div>
                 <div>
-                  <div className="flex justify-between text-[11px] mb-0.5">
+                  <div className="flex justify-between text-[11px] lg:text-xs mb-1">
                     <span className="font-medium text-slate-600 dark:text-slate-300">Edge Softness</span>
                     <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{bodySettings.softnessPx.toFixed(1)}</span>
                   </div>
@@ -1634,51 +1634,51 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer select-none">
-                <input type="checkbox" checked={bodySettings.spillFix} disabled={disabled} onChange={(e) => onBodySettingsChange({ ...bodySettings, spillFix: e.target.checked })} className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+              <label className="flex items-center gap-2 text-xs lg:text-sm text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                <input type="checkbox" checked={bodySettings.spillFix} disabled={disabled} onChange={(e) => onBodySettingsChange({ ...bodySettings, spillFix: e.target.checked })} className="w-3.5 h-3.5 lg:w-4 lg:h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
                 <span>Body & clothes spill fix</span>
               </label>
             </section>
 
-            <section className="p-4 space-y-2.5">
+            <section className="p-4 lg:p-5 space-y-2.5 lg:space-y-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <Sun className="w-3.5 h-3.5 text-amber-500" />
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Photo Adjust</h3>
+                  <Sun className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-amber-500" />
+                  <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Photo Adjust</h3>
                 </div>
-                <button type="button" disabled={disabled} onClick={onResetPhotoAdjust} className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-40">
+                <button type="button" disabled={disabled} onClick={onResetPhotoAdjust} className="text-[11px] lg:text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-40">
                   Reset
                 </button>
               </div>
 
-              <p className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-900/70 rounded-lg px-2.5 py-1.5 leading-snug">
+              <p className="text-[11px] lg:text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-900/70 rounded-lg px-2.5 py-1.5 leading-snug">
                 Note: Passport, visa, and exam forms may not allow edited photos.
               </p>
 
-              <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+              <div className="grid grid-cols-2 gap-x-3 lg:gap-x-4 gap-y-2.5 lg:gap-y-3.5">
                 <div>
-                  <div className="flex justify-between text-[11px] mb-0.5">
+                  <div className="flex justify-between text-[11px] lg:text-xs mb-1">
                     <span className="font-medium text-slate-600 dark:text-slate-300">Brightness</span>
                     <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{photoAdjust.brightness}</span>
                   </div>
                   <input type="range" min={-50} max={50} step={1} disabled={disabled} value={photoAdjust.brightness} onChange={(e) => onPhotoAdjustChange({ ...photoAdjust, brightness: Number(e.target.value) })} className="studio-slider w-full disabled:opacity-40" />
                 </div>
                 <div>
-                  <div className="flex justify-between text-[11px] mb-0.5">
+                  <div className="flex justify-between text-[11px] lg:text-xs mb-1">
                     <span className="font-medium text-slate-600 dark:text-slate-300">Contrast</span>
                     <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{photoAdjust.contrast}</span>
                   </div>
                   <input type="range" min={-50} max={50} step={1} disabled={disabled} value={photoAdjust.contrast} onChange={(e) => onPhotoAdjustChange({ ...photoAdjust, contrast: Number(e.target.value) })} className="studio-slider w-full disabled:opacity-40" />
                 </div>
                 <div>
-                  <div className="flex justify-between text-[11px] mb-0.5">
+                  <div className="flex justify-between text-[11px] lg:text-xs mb-1">
                     <span className="font-medium text-slate-600 dark:text-slate-300">Warmth</span>
                     <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{photoAdjust.warmth}</span>
                   </div>
                   <input type="range" min={-50} max={50} step={1} disabled={disabled} value={photoAdjust.warmth} onChange={(e) => onPhotoAdjustChange({ ...photoAdjust, warmth: Number(e.target.value) })} className="studio-slider w-full disabled:opacity-40" />
                 </div>
                 <div>
-                  <div className="flex justify-between text-[11px] mb-0.5">
+                  <div className="flex justify-between text-[11px] lg:text-xs mb-1">
                     <span className="font-medium text-slate-600 dark:text-slate-300">Sharpness</span>
                     <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">{photoAdjust.sharpness}</span>
                   </div>
@@ -1691,11 +1691,11 @@ export const StudioControls: React.FC<StudioControlsProps> = ({
 
         {activeStep === 'download' && (
           <>
-            <section className="p-4 space-y-3.5">
+            <section className="p-4 lg:p-5 space-y-3.5 lg:space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Export & Print</h3>
+                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Export & Print</h3>
                 {estimatedFileInfo && (
-                  <span data-testid="live-final-kb" className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                  <span data-testid="live-final-kb" className="text-[11px] lg:text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
                     {(estimatedFileInfo.sizeBytes / 1024).toFixed(1)} KB • {estimatedFileInfo.width}×{estimatedFileInfo.height}
                   </span>
                 )}

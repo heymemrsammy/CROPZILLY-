@@ -19,8 +19,8 @@ const ProgressMeter: React.FC<ProgressMeterProps> = ({
   const state = computeProgressMeterState(progress, elapsedMs, isRunningMaxQuality);
 
   const isDesktop = variant === 'desktop';
-  const size = isDesktop ? 56 : 44;
-  const stroke = isDesktop ? 4.5 : 4;
+  const size = isDesktop ? 44 : 44;
+  const stroke = isDesktop ? 4 : 4;
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - state.percent / 100);
@@ -69,15 +69,10 @@ const ProgressMeter: React.FC<ProgressMeterProps> = ({
       </svg>
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-none">
         <span
-          className={`${isDesktop ? 'text-[13px]' : 'text-[11px]'} font-extrabold tabular-nums text-slate-900 dark:text-white`}
+          className="text-[11px] font-extrabold tabular-nums text-slate-900 dark:text-white"
         >
           {state.percent}%
         </span>
-        {state.isApprox && isDesktop && (
-          <span className="text-[8px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-300 mt-0.5">
-            approx.
-          </span>
-        )}
       </div>
     </div>
   );
@@ -92,10 +87,10 @@ const ProgressMeter: React.FC<ProgressMeterProps> = ({
         aria-valuenow={state.percent}
         data-testid="progress-meter-desktop"
         data-approx={state.isApprox ? 'true' : 'false'}
-        className="hidden md:flex pointer-events-none absolute right-3 bottom-3 z-20 items-center gap-2.5 rounded-2xl bg-white/92 dark:bg-slate-900/92 border border-slate-200/90 dark:border-slate-700/90 backdrop-blur-md px-3 py-2 shadow-xl"
+        className="hidden md:flex items-center gap-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/90 px-3 py-1.5 shadow-sm"
       >
         {ringSvg}
-        <div className="min-w-0 max-w-[148px]">
+        <div className="min-w-0 max-w-[164px]">
           <p
             data-testid="progress-meter-stage"
             className="text-xs font-bold text-slate-900 dark:text-white leading-tight truncate"

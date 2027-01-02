@@ -61,6 +61,13 @@ export interface CropTransform {
   rotation: number;
 }
 
+export interface CutoutStageTiming {
+  stage: string;
+  durationMs: number;
+  status?: 'ok' | 'skipped' | 'failed';
+  detail?: string;
+}
+
 export interface CutoutDebugInfo {
   space: string;
   endpoint: string;
@@ -71,6 +78,8 @@ export interface CutoutDebugInfo {
   fallbackReason: string | null;
   engineUsed?: string;
   skippedHigherEngines?: string[];
+  stageTimings?: CutoutStageTiming[];
+  totalTimeMs?: number;
   uploadedFile: {
     name: string;
     type: string;

@@ -1,5 +1,5 @@
 import { Client } from '@gradio/client';
-import type { CutoutData, CutoutDebugInfo, StudioProgress } from '../types';
+import type { CutoutData, CutoutDebugInfo, CutoutStageTiming, StudioProgress } from '../types';
 import {
   computeAdaptiveMaskSmoothingParams,
   computeHairRegionMask,
@@ -8,10 +8,12 @@ import {
 } from '../utils/maskProcessing';
 import {
   computeConstrainedDimensions,
+  formatDurationMs,
   getInferenceMaxSide,
   getOutputMaxSide,
   releaseCanvas,
   scheduleIdleTask,
+  shouldPreloadOnDeviceModel,
   shouldUseMobileBudget,
   yieldNextFrame
 } from '../utils/mobilePerf';
@@ -386,10 +388,22 @@ type LocalModelBundle = {
   dtypeUsed: 'fp16' | 'fp32';
 };
 
+type BiRefNet1024Output = Record<string, { data: ArrayLike<number>; dispose?: () => void }>;
+type BiRefNet1024Model = ((inputs: Record<string, unknown>) => Promise<BiRefNet1024Output>) & {
+  dispose?: () => Promise<void> | void;
+};
+type Local1024ModelBundle = {
+  model: BiRefNet1024Model;
+  transformers: typeof import('@huggingface/transformers');
+};
+
 // Module-level singletons: initialized once per visit and reused across uploads/re-runs.
 let cachedCloudSessionPromise: Promise<CloudSession> | null = null;
 let cachedPreferredBackendPromise: Promise<LocalBackend> | null = null;
 let cachedLocalModelPromise: Promise<LocalModelBundle> | null = null;
+let cachedLocalModelLoaded = false;
+let cachedLocal1024ModelPromise: Promise<Local1024ModelBundle> | null = null;
+let cachedLocal1024ModelLoaded = false;
 let prewarmScheduled = false;
 
 type MediaPipeSegmenterLike = {
@@ -485,7 +499,8 @@ function configureTransformersEnv(transformers: typeof import('@huggingface/tran
   }
 }
 
-async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle> {
+async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle & { reusedCache: boolean }> {
+  const reusedCache = cachedLocalModelLoaded && cachedLocalModelPromise !== null;
   if (!cachedLocalModelPromise) {
     cachedLocalModelPromise = (async (): Promise<LocalModelBundle> => {
       const transformers = await import('@huggingface/transformers');
@@ -498,6 +513,7 @@ async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle> {
           device: preferred.deviceUsed,
           dtype: preferred.dtypeUsed
         } as Record<string, unknown>)) as unknown as LocalModelBundle['model'];
+        cachedLocalModelLoaded = true;
         return { model, transformers, deviceUsed: preferred.deviceUsed, dtypeUsed: preferred.dtypeUsed };
       } catch (err) {
         logAiDebugError(
@@ -512,12 +528,14 @@ async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle> {
             device: 'wasm',
             dtype: 'fp32'
           } as Record<string, unknown>)) as unknown as LocalModelBundle['model'];
+          cachedLocalModelLoaded = true;
           return { model, transformers, deviceUsed: 'wasm', dtypeUsed: 'fp32' };
         }
         throw err;
       }
     })().catch((err) => {
       cachedLocalModelPromise = null;
+      cachedLocalModelLoaded = false;
       logAiDebugError(
         'birefnet-512-init',
         err,
@@ -526,7 +544,8 @@ async function getOrLoadLocalSegmentationModel(): Promise<LocalModelBundle> {
       throw err;
     });
   }
-  return cachedLocalModelPromise!;
+  const bundle = await cachedLocalModelPromise;
+  return { ...bundle, reusedCache };
 }
 
 async function getOrLoadMediaPipeSegmenter(): Promise<MediaPipeSegmenterLike> {
@@ -583,8 +602,8 @@ async function getOrLoadMediaPipeSegmenter(): Promise<MediaPipeSegmenterLike> {
 }
 
 /**
- * Quietly pre-warm the background removal session and backend capability check
- * after initial UI paint using requestIdleCallback (with setTimeout fallback).
+ * Quietly pre-warm the background removal session and preload the on-device model
+ * after initial idle ONLY on desktop or Wi-Fi (keeps cached for reuse across photos).
  */
 export function prewarmBgRemoval(): () => void {
   if (prewarmScheduled) return () => {};
@@ -595,6 +614,31 @@ export function prewarmBgRemoval(): () => void {
       void getCloudSession().catch(() => {
         /* ignore offline/transient errors during idle pre-warm */
       });
+
+      if (!shouldPreloadOnDeviceModel()) {
+        console.log('[Cropzilly Preload] Skipped on-device model preload (mobile without Wi-Fi or Data Saver).');
+        return;
+      }
+
+      const preloadStart = performance.now();
+      void (async () => {
+        try {
+          const probe = await probeWebGpuForBiRefNet1024();
+          if (probe.supported) {
+            await getOrLoadBiRefNet1024Model();
+            console.log(
+              `[Cropzilly Preload] Cached BiRefNet 1024 (WebGPU) in ${formatDurationMs(performance.now() - preloadStart)}.`
+            );
+          } else {
+            const loaded = await getOrLoadLocalSegmentationModel();
+            console.log(
+              `[Cropzilly Preload] Cached BiRefNet 512 (${loaded.deviceUsed.toUpperCase()}) in ${formatDurationMs(performance.now() - preloadStart)}.`
+            );
+          }
+        } catch (err) {
+          console.warn('[Cropzilly Preload] Background model preload failed:', err);
+        }
+      })();
     },
     { idleTimeoutMs: 4000, fallbackDelayMs: 1500 }
   );
@@ -848,6 +892,7 @@ async function releaseCachedLocal512Model(): Promise<void> {
   if (!cachedLocalModelPromise) return;
   const pending = cachedLocalModelPromise;
   cachedLocalModelPromise = null;
+  cachedLocalModelLoaded = false;
   try {
     const bundle = await pending;
     const disposable = bundle.model as { dispose?: () => Promise<void> | void };
@@ -857,12 +902,73 @@ async function releaseCachedLocal512Model(): Promise<void> {
   }
 }
 
+async function releaseCachedLocal1024Model(): Promise<void> {
+  if (!cachedLocal1024ModelPromise) return;
+  const pending = cachedLocal1024ModelPromise;
+  cachedLocal1024ModelPromise = null;
+  cachedLocal1024ModelLoaded = false;
+  try {
+    const bundle = await pending;
+    await bundle.model.dispose?.();
+  } catch {
+    /* ignore cleanup errors */
+  }
+}
+
+async function getOrLoadBiRefNet1024Model(
+  onProgress?: (pct: number, fileLabel: string, avgPct: number) => void,
+  signal?: AbortSignal
+): Promise<Local1024ModelBundle & { reusedCache: boolean }> {
+  const reusedCache = cachedLocal1024ModelLoaded && cachedLocal1024ModelPromise !== null;
+  if (!cachedLocal1024ModelPromise) {
+    cachedLocal1024ModelPromise = (async (): Promise<Local1024ModelBundle> => {
+      await releaseCachedLocal512Model();
+      const transformers = await raceWithAbort(import('@huggingface/transformers'), signal);
+      configureTransformersEnv(transformers);
+      const { AutoModel } = transformers;
+      const fileProgress = new Map<string, number>();
+
+      const modelPromise = AutoModel.from_pretrained(BIREFNET_1024_REPO, {
+        device: 'webgpu',
+        dtype: 'fp32', // file is already fp16; prevents appending a dtype suffix
+        model_file_name: 'model_fp16',
+        progress_callback: (evt: { status?: string; file?: string; progress?: number }) => {
+          if (signal?.aborted) return;
+          if (typeof evt?.progress === 'number' && Number.isFinite(evt.progress)) {
+            fileProgress.set(evt.file || 'model', Math.max(0, Math.min(100, evt.progress)));
+            let sum = 0;
+            fileProgress.forEach((v) => {
+              sum += v;
+            });
+            const avg = Math.round(sum / Math.max(1, fileProgress.size));
+            const pct = Math.min(82, Math.max(4, Math.round(avg * 0.8)));
+            onProgress?.(pct, evt.file ? evt.file.split('/').pop() || 'model_fp16.onnx' : 'model_fp16.onnx', avg);
+          }
+        }
+      } as Record<string, unknown>);
+
+      const model = (await raceWithAbort(
+        withTimeout(modelPromise, BIREFNET_1024_LOAD_TIMEOUT_MS, 'BiRefNet 1024 WebGPU load'),
+        signal
+      )) as unknown as BiRefNet1024Model;
+      cachedLocal1024ModelLoaded = true;
+      return { model, transformers };
+    })().catch((err) => {
+      cachedLocal1024ModelPromise = null;
+      cachedLocal1024ModelLoaded = false;
+      throw err;
+    });
+  }
+  const bundle = await raceWithAbort(cachedLocal1024ModelPromise, signal);
+  return { ...bundle, reusedCache };
+}
+
 /**
  * Run namiklee/birefnet-lite-1024-webgpu strictly per its model card:
  * - AutoModel.from_pretrained('namiklee/birefnet-lite-1024-webgpu', { device: 'webgpu', dtype: 'fp32', model_file_name: 'model_fp16' })
  * - Input: 1024x1024, rescale 1/255, ImageNet mean/std normalization, float32 [1,3,1024,1024]
  * - Output: logits -> always apply sigmoid
- * - Only one BiRefNet graph resident at a time; disposes tensors and model in finally.
+ * - Reuses the cached WebGPU model across photos; always disposes input/output tensors in finally.
  */
 async function runLocalBiRefNet1024WebGpu(
   origRgba: Uint8ClampedArray,
@@ -870,66 +976,37 @@ async function runLocalBiRefNet1024WebGpu(
   height: number,
   onStage?: (progress: StudioProgress) => void,
   signal?: AbortSignal
-): Promise<{ alpha: Uint8Array }> {
+): Promise<{ alpha: Uint8Array; loadMs: number; inferenceMs: number; reusedCache: boolean }> {
   throwIfAborted(signal);
+  const loadStart = performance.now();
   onStage?.({
     stage: 'extracting',
     label: 'Loading BiRefNet 1024 (on-device WebGPU)...',
     detail: 'Preparing high-detail hair cutout (1024×1024)',
-    percent: 2
+    percent: cachedLocal1024ModelLoaded ? 82 : 2
   });
 
-  await releaseCachedLocal512Model();
+  const { model, transformers, reusedCache } = await getOrLoadBiRefNet1024Model((pct, fileLabel, avg) => {
+    onStage?.({
+      stage: 'extracting',
+      label: 'Downloading better hair model (on-device)...',
+      detail: `${fileLabel} • ${avg}%`,
+      percent: pct
+    });
+  }, signal);
+  const loadMs = Math.round(performance.now() - loadStart);
   throwIfAborted(signal);
-
-  const transformers = await raceWithAbort(import('@huggingface/transformers'), signal);
-  configureTransformersEnv(transformers);
-  const { AutoModel } = transformers;
 
   const size = BIREFNET_1024_SIZE;
   const plane = size * size;
   const canvas = document.createElement('canvas');
   const srcCanvas = document.createElement('canvas');
   const maskCanvas = document.createElement('canvas');
-  type BiRefNet1024Output = Record<string, { data: ArrayLike<number>; dispose?: () => void }>;
-  type BiRefNet1024Model = ((inputs: Record<string, unknown>) => Promise<BiRefNet1024Output>) & {
-    dispose?: () => Promise<void> | void;
-  };
-  let model: BiRefNet1024Model | null = null;
   let inputTensor: { dispose?: () => void } | null = null;
   let outputTensor: { data: ArrayLike<number>; dispose?: () => void } | null = null;
+  const inferStart = performance.now();
 
   try {
-    const fileProgress = new Map<string, number>();
-    const modelPromise = AutoModel.from_pretrained(BIREFNET_1024_REPO, {
-      device: 'webgpu',
-      dtype: 'fp32', // file is already fp16; prevents appending a dtype suffix
-      model_file_name: 'model_fp16',
-      progress_callback: (evt: { status?: string; file?: string; progress?: number }) => {
-        if (signal?.aborted) return;
-        if (typeof evt?.progress === 'number' && Number.isFinite(evt.progress)) {
-          fileProgress.set(evt.file || 'model', Math.max(0, Math.min(100, evt.progress)));
-          let sum = 0;
-          fileProgress.forEach((v) => { sum += v; });
-          const avg = Math.round(sum / Math.max(1, fileProgress.size));
-          const pct = Math.min(82, Math.max(4, Math.round(avg * 0.8)));
-          onStage?.({
-            stage: 'extracting',
-            label: 'Downloading better hair model (on-device)...',
-            detail: `${evt.file ? evt.file.split('/').pop() : 'model_fp16.onnx'} • ${avg}%`,
-            percent: pct
-          });
-        }
-      }
-    } as Record<string, unknown>);
-
-    const loadedModel = (await raceWithAbort(
-      withTimeout(modelPromise, BIREFNET_1024_LOAD_TIMEOUT_MS, 'BiRefNet 1024 WebGPU load'),
-      signal
-    )) as unknown as BiRefNet1024Model;
-    model = loadedModel;
-
-    throwIfAborted(signal);
     onStage?.({
       stage: 'extracting',
       label: 'Running BiRefNet 1024 (on-device WebGPU)...',
@@ -977,7 +1054,7 @@ async function runLocalBiRefNet1024WebGpu(
 
     const outputs = await raceWithAbort(
       withTimeout(
-        loadedModel({ input_image: tensorObj }),
+        model({ input_image: tensorObj }),
         BIREFNET_1024_INFERENCE_TIMEOUT_MS,
         'BiRefNet 1024 WebGPU inference'
       ),
@@ -1020,7 +1097,12 @@ async function runLocalBiRefNet1024WebGpu(
 
     const alpha = progressiveUpscaleMaskToAlpha(maskCanvas, width, height);
     releaseCanvas(maskCanvas);
-    return { alpha };
+    return { alpha, loadMs, inferenceMs: Math.round(performance.now() - inferStart), reusedCache };
+  } catch (err) {
+    if (!isAbortError(err)) {
+      void releaseCachedLocal1024Model();
+    }
+    throw err;
   } finally {
     try {
       inputTensor?.dispose?.();
@@ -1031,11 +1113,6 @@ async function runLocalBiRefNet1024WebGpu(
       outputTensor?.dispose?.();
     } catch {
       /* ignore output dispose errors */
-    }
-    try {
-      await model?.dispose?.();
-    } catch {
-      /* ignore model dispose errors */
     }
     releaseCanvas(srcCanvas);
     releaseCanvas(canvas);
@@ -1048,7 +1125,15 @@ async function runLocalBiRefNet512Fallback(
   width: number,
   height: number,
   onStage?: (progress: StudioProgress) => void
-): Promise<{ alpha: Uint8Array; deviceUsed: string; dtypeUsed: string }> {
+): Promise<{
+  alpha: Uint8Array;
+  deviceUsed: string;
+  dtypeUsed: string;
+  loadMs: number;
+  inferenceMs: number;
+  reusedCache: boolean;
+}> {
+  await releaseCachedLocal1024Model();
   onStage?.({
     stage: 'extracting',
     label: 'Cloud unavailable — loading BiRefNet 512 fallback...',
@@ -1056,8 +1141,11 @@ async function runLocalBiRefNet512Fallback(
   });
 
   await yieldNextFrame();
-  const { model, transformers, deviceUsed, dtypeUsed } = await getOrLoadLocalSegmentationModel();
+  const loadStart = performance.now();
+  const { model, transformers, deviceUsed, dtypeUsed, reusedCache } = await getOrLoadLocalSegmentationModel();
+  const loadMs = Math.round(performance.now() - loadStart);
 
+  const inferStart = performance.now();
   const size = 512;
   const plane = size * size;
   const canvas = document.createElement('canvas');
@@ -1130,7 +1218,14 @@ async function runLocalBiRefNet512Fallback(
 
     const alpha = progressiveUpscaleMaskToAlpha(maskCanvas, width, height);
     releaseCanvas(maskCanvas);
-    return { alpha, deviceUsed, dtypeUsed };
+    return {
+      alpha,
+      deviceUsed,
+      dtypeUsed,
+      loadMs,
+      inferenceMs: Math.round(performance.now() - inferStart),
+      reusedCache
+    };
   } finally {
     try {
       tensor?.dispose?.();
@@ -1255,6 +1350,17 @@ export async function runMattingHR(
   const signal = options?.signal;
   throwIfAborted(signal);
 
+  const pipelineStart = performance.now();
+  const stageTimings: CutoutStageTiming[] = [];
+  const logPipelineTimings = (engineLabel: string) => {
+    const totalMs = Math.round(performance.now() - pipelineStart);
+    console.log(
+      `[Cropzilly Timing] ${engineLabel} finished in ${formatDurationMs(totalMs)}`,
+      stageTimings.map((t) => `${t.stage}${t.detail ? ` (${t.detail})` : ''}: ${formatDurationMs(t.durationMs)}`)
+    );
+    return totalMs;
+  };
+
   const origW = exifFixedImage.naturalWidth || exifFixedImage.width;
   const origH = exifFixedImage.naturalHeight || exifFixedImage.height;
   if (!origW || !origH) throw new Error('Invalid image dimensions.');
@@ -1263,6 +1369,7 @@ export async function runMattingHR(
   throwIfAborted(signal);
 
   // Cap output resolution at 1600px max side on mobile while keeping full resolution on desktop.
+  const prepStart = performance.now();
   const outputDims = computeConstrainedDimensions(origW, origH, getOutputMaxSide());
   const width = outputDims.width;
   const height = outputDims.height;
@@ -1272,19 +1379,26 @@ export async function runMattingHR(
   const prepared = await resizeImageForInference(exifFixedImage, originalFile, inferenceMaxSide);
   const uploadBlob = prepared.blob;
   const fileName = originalFile instanceof File ? originalFile.name : '(Camera/Clipboard Blob)';
+  stageTimings.push({
+    stage: 'Prepare photo',
+    durationMs: Math.round(performance.now() - prepStart),
+    status: 'ok'
+  });
 
-  const start = performance.now();
   const errors: string[] = [];
   const skippedHigherEngines: string[] = [];
 
   // 1. Cloud HD (skipped when user taps mobile "Better hair" button or after ZeroGPU quota limit is hit)
   if (options?.skipCloud) {
     skippedHigherEngines.push('Cloud HD: skipped (user requested on-device BiRefNet 1024)');
+    stageTimings.push({ stage: 'Cloud HD', durationMs: 0, status: 'skipped', detail: 'requested 1024' });
   } else if (cloudQuotaExhausted) {
     const quotaMsg = 'ZeroGPU daily quota reached for this session';
     errors.push(`Cloud HD: ${quotaMsg}`);
     skippedHigherEngines.push(`Cloud HD: skipped — ${quotaMsg}`);
+    stageTimings.push({ stage: 'Cloud HD', durationMs: 0, status: 'skipped', detail: 'quota limit' });
   } else {
+    const cloudStageStart = performance.now();
     try {
       const cloudCall = callBiRefNetSpace(
         uploadBlob,
@@ -1301,6 +1415,13 @@ export async function runMattingHR(
         : await raceWithAbort(cloudCall, signal);
 
       throwIfAborted(signal);
+      stageTimings.push({
+        stage: 'Cloud HD',
+        durationMs: Math.round(performance.now() - cloudStageStart),
+        status: 'ok'
+      });
+
+      const postStart = performance.now();
       onStage?.({
         stage: 'rendering',
         label: 'Reading raw model PNG...',
@@ -1325,6 +1446,12 @@ export async function runMattingHR(
       const modelCutoutRgba = useServerDecontaminatedRgb ? serverCutoutRgba : null;
       const hairRegionMask = computeHairRegionMask(mattingAlpha, width, height);
       const counts = countSoftAlphaPixels(mattingAlpha, hairRegionMask, width, height);
+      stageTimings.push({
+        stage: 'Mask & edge setup',
+        durationMs: Math.round(performance.now() - postStart),
+        status: 'ok'
+      });
+      const totalTimeMs = logPipelineTimings('Cloud HD');
 
       const debugInfo: CutoutDebugInfo = {
         space: BIREFNET_SPACE,
@@ -1336,6 +1463,8 @@ export async function runMattingHR(
         fallbackReason: null,
         engineUsed: 'Cloud HD',
         skippedHigherEngines: [],
+        stageTimings,
+        totalTimeMs,
         uploadedFile: {
           name: fileName,
           type: uploadBlob.type || 'unknown',
@@ -1381,11 +1510,16 @@ export async function runMattingHR(
             : `${cloudRes.weightUsed} (Cloud)`,
         generalEngineLabel: null,
         usedLocalFallback: false,
-        inferenceTimeMs: Math.round(performance.now() - start),
+        inferenceTimeMs: totalTimeMs,
         debugInfo
       };
     } catch (err) {
       if (isAbortError(err)) throw err;
+      stageTimings.push({
+        stage: 'Cloud HD',
+        durationMs: Math.round(performance.now() - cloudStageStart),
+        status: 'failed'
+      });
       const msg = formatErrorMessage(err);
       const isQuota = isQuotaOrRateLimitError(msg) || isQuotaOrRateLimitError(err);
       if (isQuota) {
@@ -1402,7 +1536,13 @@ export async function runMattingHR(
 
   // 2. BiRefNet 1024 (WebGPU only; auto on desktop, opt-in via button on mobile)
   const isMobile = shouldUseMobileBudget();
+  const probeStart = performance.now();
   const webGpuProbe = await probeWebGpuForBiRefNet1024();
+  stageTimings.push({
+    stage: 'WebGPU check',
+    durationMs: Math.round(performance.now() - probeStart),
+    status: webGpuProbe.supported ? 'ok' : 'skipped'
+  });
   throwIfAborted(signal);
 
   const shouldAttempt1024 = webGpuProbe.supported && (!isMobile || Boolean(options?.force1024));
@@ -1413,12 +1553,31 @@ export async function runMattingHR(
   }
 
   if (shouldAttempt1024) {
+    const attempt1024Start = performance.now();
     try {
       const res1024 = await runLocalBiRefNet1024WebGpu(origRgba, width, height, onStage, signal);
       throwIfAborted(signal);
+      stageTimings.push({
+        stage: 'BiRefNet 1024 load',
+        durationMs: res1024.loadMs,
+        status: 'ok',
+        detail: res1024.reusedCache ? 'reused cached' : 'downloaded/cached'
+      });
+      stageTimings.push({
+        stage: 'BiRefNet 1024 inference',
+        durationMs: res1024.inferenceMs,
+        status: 'ok'
+      });
+      const post1024Start = performance.now();
       const hairRegionMask = computeHairRegionMask(res1024.alpha, width, height);
       const counts = countSoftAlphaPixels(res1024.alpha, hairRegionMask, width, height);
       const rawMaskPngBlob = await encodeAlphaAsLosslessPng(res1024.alpha, width, height);
+      stageTimings.push({
+        stage: 'Mask & edge setup',
+        durationMs: Math.round(performance.now() - post1024Start),
+        status: 'ok'
+      });
+      const totalTimeMs = logPipelineTimings('BiRefNet 1024 (WebGPU)');
 
       const debugInfo: CutoutDebugInfo = {
         space: `${BIREFNET_1024_REPO} (LOCAL WEBGPU)`,
@@ -1430,6 +1589,8 @@ export async function runMattingHR(
         fallbackReason: skippedHigherEngines.length > 0 ? skippedHigherEngines.join(' | ') : null,
         engineUsed: 'BiRefNet 1024 (WebGPU)',
         skippedHigherEngines,
+        stageTimings,
+        totalTimeMs,
         uploadedFile: {
           name: fileName,
           type: uploadBlob.type || 'unknown',
@@ -1453,7 +1614,8 @@ export async function runMattingHR(
           engine: 'birefnet-1024-webgpu',
           repo: BIREFNET_1024_REPO,
           skippedHigherEngines,
-          rawOutputSize: '1024x1024'
+          rawOutputSize: '1024x1024',
+          reusedCachedModel: res1024.reusedCache
         }),
         hairSoftAlphaCount: counts.hairSoftAlphaCount,
         hairRegionPixels: counts.hairRegionPixels,
@@ -1477,11 +1639,16 @@ export async function runMattingHR(
         mattingEngineLabel: 'BiRefNet 1024 (WebGPU)',
         generalEngineLabel: null,
         usedLocalFallback: true,
-        inferenceTimeMs: Math.round(performance.now() - start),
+        inferenceTimeMs: totalTimeMs,
         debugInfo
       };
     } catch (err1024) {
       if (isAbortError(err1024)) throw err1024;
+      stageTimings.push({
+        stage: 'BiRefNet 1024',
+        durationMs: Math.round(performance.now() - attempt1024Start),
+        status: 'failed'
+      });
       const msg1024 = formatErrorMessage(err1024);
       logAiDebugError(
         'birefnet-1024-webgpu-failed',
@@ -1498,12 +1665,33 @@ export async function runMattingHR(
 
   // 3. BiRefNet 512 (on-device)
   throwIfAborted(signal);
+  const attempt512Start = performance.now();
   try {
     const fallback = await runLocalBiRefNet512Fallback(origRgba, width, height, onStage);
     throwIfAborted(signal);
+    stageTimings.push({
+      stage: 'BiRefNet 512 load',
+      durationMs: fallback.loadMs,
+      status: 'ok',
+      detail: fallback.reusedCache ? 'reused cached' : 'loaded/cached'
+    });
+    stageTimings.push({
+      stage: 'BiRefNet 512 inference',
+      durationMs: fallback.inferenceMs,
+      status: 'ok',
+      detail: fallback.deviceUsed.toUpperCase()
+    });
+    const post512Start = performance.now();
     const hairRegionMask = computeHairRegionMask(fallback.alpha, width, height);
     const counts = countSoftAlphaPixels(fallback.alpha, hairRegionMask, width, height);
     const rawMaskPngBlob = await encodeAlphaAsLosslessPng(fallback.alpha, width, height);
+    stageTimings.push({
+      stage: 'Mask & edge setup',
+      durationMs: Math.round(performance.now() - post512Start),
+      status: 'ok'
+    });
+    const engineLabel = `BiRefNet 512 (${fallback.deviceUsed.toUpperCase()})`;
+    const totalTimeMs = logPipelineTimings(engineLabel);
 
     const debugInfo: CutoutDebugInfo = {
       space: 'camclo/birefnet-lite-512 (LOCAL FALLBACK)',
@@ -1513,8 +1701,10 @@ export async function runMattingHR(
       resolutionEffective: '512x512 (upscaled to original photo size)',
       usedFallback: true,
       fallbackReason: errors.join(' | '),
-      engineUsed: `BiRefNet 512 (${fallback.deviceUsed.toUpperCase()})`,
+      engineUsed: engineLabel,
       skippedHigherEngines,
+      stageTimings,
+      totalTimeMs,
       uploadedFile: {
         name: fileName,
         type: uploadBlob.type || 'unknown',
@@ -1541,7 +1731,8 @@ export async function runMattingHR(
         localModel: 'camclo/birefnet-lite-512',
         device: fallback.deviceUsed,
         dtype: fallback.dtypeUsed,
-        rawOutputSize: '512x512'
+        rawOutputSize: '512x512',
+        reusedCachedModel: fallback.reusedCache
       }),
       hairSoftAlphaCount: counts.hairSoftAlphaCount,
       hairRegionPixels: counts.hairRegionPixels,
@@ -1566,11 +1757,16 @@ export async function runMattingHR(
       mattingEngineLabel: 'BiRefNet 512 (Fallback)',
       generalEngineLabel: null,
       usedLocalFallback: true,
-      inferenceTimeMs: Math.round(performance.now() - start),
+      inferenceTimeMs: totalTimeMs,
       debugInfo
     };
   } catch (fallbackErr) {
     if (isAbortError(fallbackErr)) throw fallbackErr;
+    stageTimings.push({
+      stage: 'BiRefNet 512',
+      durationMs: Math.round(performance.now() - attempt512Start),
+      status: 'failed'
+    });
     const msg512 = formatErrorMessage(fallbackErr);
     logAiDebugError(
       'birefnet-512-fallback-failed',
@@ -1583,12 +1779,25 @@ export async function runMattingHR(
 
   // 4. MediaPipe Selfie Segmenter (last resort)
   throwIfAborted(signal);
+  const mpStart = performance.now();
   try {
     const mp = await runMediaPipeSelfieFallback(origRgba, width, height, onStage);
     throwIfAborted(signal);
+    stageTimings.push({
+      stage: 'MediaPipe Selfie',
+      durationMs: Math.round(performance.now() - mpStart),
+      status: 'ok'
+    });
+    const postMpStart = performance.now();
     const hairRegionMask = computeHairRegionMask(mp.alpha, width, height);
     const counts = countSoftAlphaPixels(mp.alpha, hairRegionMask, width, height);
     const rawMaskPngBlob = await encodeAlphaAsLosslessPng(mp.alpha, width, height);
+    stageTimings.push({
+      stage: 'Mask & edge setup',
+      durationMs: Math.round(performance.now() - postMpStart),
+      status: 'ok'
+    });
+    const totalTimeMs = logPipelineTimings('MediaPipe Selfie Segmenter');
 
     const debugInfo: CutoutDebugInfo = {
       space: 'MediaPipe Selfie Segmenter (LOCAL BACKUP)',
@@ -1600,6 +1809,8 @@ export async function runMattingHR(
       fallbackReason: errors.join(' | '),
       engineUsed: 'MediaPipe Selfie Segmenter (last resort)',
       skippedHigherEngines,
+      stageTimings,
+      totalTimeMs,
       uploadedFile: {
         name: fileName,
         type: uploadBlob.type || 'unknown',
@@ -1632,6 +1843,8 @@ export async function runMattingHR(
       dimensionMismatchWarning: null
     };
 
+    console.log('[BiRefNet Debug] MediaPipe Selfie backup summary:', debugInfo);
+
     return {
       origRgba,
       modelCutoutRgba: null,
@@ -1645,7 +1858,7 @@ export async function runMattingHR(
       mattingEngineLabel: 'Standard (on-device)',
       generalEngineLabel: null,
       usedLocalFallback: true,
-      inferenceTimeMs: Math.round(performance.now() - start),
+      inferenceTimeMs: totalTimeMs,
       debugInfo
     };
   } catch (mpErr) {

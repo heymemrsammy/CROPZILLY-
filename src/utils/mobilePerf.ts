@@ -199,3 +199,59 @@ export function scheduleIdleTask(
     win.clearTimeout(timer);
   };
 }
+
+export interface NetworkPreloadEnv {
+  viewportWidth?: number;
+  deviceMemory?: number;
+  hardwareConcurrency?: number;
+  connectionType?: string;
+  effectiveType?: string;
+  saveData?: boolean;
+}
+
+export function readCurrentNetworkPreloadEnv(): NetworkPreloadEnv {
+  if (typeof window === 'undefined' && typeof navigator === 'undefined') return {};
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & {
+          deviceMemory?: number;
+          connection?: { type?: string; effectiveType?: string; saveData?: boolean };
+        })
+      : undefined;
+  return {
+    viewportWidth: typeof window !== 'undefined' ? window.innerWidth : undefined,
+    deviceMemory: nav?.deviceMemory,
+    hardwareConcurrency: nav?.hardwareConcurrency,
+    connectionType: nav?.connection?.type,
+    effectiveType: nav?.connection?.effectiveType,
+    saveData: nav?.connection?.saveData
+  };
+}
+
+/**
+ * Only preload the on-device model when on desktop OR explicitly on Wi-Fi/ethernet,
+ * and never when Data Saver is enabled.
+ */
+export function shouldPreloadOnDeviceModel(env: NetworkPreloadEnv = readCurrentNetworkPreloadEnv()): boolean {
+  if (env.saveData === true) return false;
+  const connType = (env.connectionType || '').toLowerCase();
+  if (connType === 'wifi' || connType === 'ethernet') {
+    return true;
+  }
+  const isMobile = shouldUseMobileBudget({
+    viewportWidth: env.viewportWidth,
+    deviceMemory: env.deviceMemory,
+    hardwareConcurrency: env.hardwareConcurrency
+  });
+  return !isMobile;
+}
+
+/**
+ * Format duration in milliseconds cleanly for Details drawer and timing logs.
+ */
+export function formatDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '0 ms';
+  const rounded = Math.round(ms);
+  if (rounded < 1000) return `${rounded} ms`;
+  return `${(rounded / 1000).toFixed(2)} s`;
+}
