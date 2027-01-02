@@ -112,6 +112,8 @@ async function createLandmarker(runningMode: 'IMAGE' | 'VIDEO'): Promise<Landmar
   }
 }
 
+const VIDEO_MODEL_TIMEOUT_MS = 10000;
+
 async function getImageLandmarker(): Promise<LandmarkerLike> {
   if (!imageLandmarkerPromise) {
     imageLandmarkerPromise = createLandmarker('IMAGE').catch((err) => {
@@ -128,7 +130,11 @@ async function getImageLandmarker(): Promise<LandmarkerLike> {
 
 async function getVideoLandmarker(): Promise<LandmarkerLike> {
   if (!videoLandmarkerPromise) {
-    videoLandmarkerPromise = createLandmarker('VIDEO').catch((err) => {
+    videoLandmarkerPromise = withTimeout(
+      createLandmarker('VIDEO'),
+      VIDEO_MODEL_TIMEOUT_MS,
+      'Camera coach model took longer than 10s to load.'
+    ).catch((err) => {
       unavailableReason =
         err instanceof Error
           ? err.message
@@ -138,6 +144,19 @@ async function getVideoLandmarker(): Promise<LandmarkerLike> {
     });
   }
   return videoLandmarkerPromise;
+}
+
+/**
+ * Load the video face coach model in the background with a strict 10s cap.
+ * Returns true if ready, false if unavailable or timed out.
+ */
+export async function preloadVideoFaceLandmarker(): Promise<boolean> {
+  try {
+    await getVideoLandmarker();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

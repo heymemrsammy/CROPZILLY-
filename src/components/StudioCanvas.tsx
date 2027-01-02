@@ -103,10 +103,11 @@ import { formatDurationMs } from '../utils/mobilePerf';
 import { computeProcessingFrameBox, getShortWaitingWord } from '../utils/waitingUi';
 import { STUDIO_STEP_ITEMS } from './StudioStepBar';
 import { UiErrorBoundary } from './UiErrorBoundary';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 
 const ProgressMeter = lazy(() => import('./ProgressMeter'));
 const WaitingMessageStrip = lazy(() => import('./WaitingMessageStrip'));
-const ZillyHelperBot = lazy(() => import('./ZillyHelperBot'));
+const ZillyHelperBot = lazyWithRetry(() => import('./ZillyHelperBot'), 'ZillyHelperBot');
 
 interface StudioCanvasProps {
   originalImage: HTMLImageElement | null;
@@ -1879,12 +1880,20 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                       </div>
                     </div>
 
-                    {/* Lower chip over photo changing every 2 seconds */}
-                    <div className="relative z-[3] flex items-end justify-center pb-2 sm:pb-4">
+                    {/* Lower stage name + short-word chip over photo */}
+                    <div className="relative z-[3] flex flex-col items-center gap-1.5 pb-2 sm:pb-4">
+                      {progress?.label && (
+                        <div
+                          data-testid="processing-stage-name"
+                          className="px-3 py-1 rounded-full bg-slate-950/80 border border-white/15 text-[11px] font-medium text-cyan-100 max-w-[92%] truncate"
+                        >
+                          {progress.label}
+                        </div>
+                      )}
                       <div
                         data-testid="processing-short-word-chip"
                         key={shortWaitingWord}
-                        className="px-3.5 py-1.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-cyan-300/40 shadow-[0_4px_20px_rgba(15,23,42,0.45)] text-xs sm:text-sm font-semibold text-white tracking-wide cz-wait-msg-in"
+                        className="px-3.5 py-1.5 rounded-full bg-slate-900/85 sm:backdrop-blur-md border border-cyan-300/40 shadow-[0_4px_20px_rgba(15,23,42,0.45)] text-xs sm:text-sm font-semibold text-white tracking-wide cz-wait-msg-in"
                       >
                         {shortWaitingWord}
                       </div>
@@ -1924,14 +1933,25 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                     ? HD_LIMIT_MESSAGE
                     : sanitizeUserDisplayText(cloudError) || 'Could not process this photo. Please try again.'}
                 </p>
-                <button
-                  type="button"
-                  onClick={onRetryCloud}
-                  className="mt-3 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Retry Cutout
-                </button>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onRetryCloud}
+                    className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Retry
+                  </button>
+                  {onCancelProcessing && (
+                    <button
+                      type="button"
+                      onClick={onCancelProcessing}
+                      className="px-3.5 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 hover:bg-red-50 dark:hover:bg-red-950/60 text-red-800 dark:text-red-200 text-xs font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>

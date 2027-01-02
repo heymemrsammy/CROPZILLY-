@@ -54,45 +54,42 @@ export interface ComposeExtras {
   penLayerCanvas?: HTMLCanvasElement | null;
 }
 
-export async function loadImageWithExifFix(file: File | Blob): Promise<HTMLImageElement> {
-  try {
-    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const canvas = document.createElement('canvas');
-    let dataUrl = '';
-    try {
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas context unavailable');
-      ctx.drawImage(bitmap, 0, 0);
-      dataUrl = canvas.toDataURL('image/png');
-    } finally {
-      bitmap.close?.();
-      canvas.width = 0;
-      canvas.height = 0;
-    }
+const activeObjectUrls: string[] = [];
+const MAX_ACTIVE_OBJECT_URLS = 12;
 
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = reject;
-      img.src = dataUrl;
-    });
-  } catch {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        resolve(img);
-      };
-      img.onerror = (err) => {
-        URL.revokeObjectURL(url);
-        reject(err);
-      };
-      img.src = url;
-    });
+function registerObjectUrl(url: string): void {
+  activeObjectUrls.push(url);
+  while (activeObjectUrls.length > MAX_ACTIVE_OBJECT_URLS) {
+    const oldest = activeObjectUrls.shift();
+    if (oldest) {
+      try {
+        URL.revokeObjectURL(oldest);
+      } catch {
+        /* ignore revoke failures */
+      }
+    }
   }
+}
+
+export async function loadImageWithExifFix(file: File | Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      registerObjectUrl(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        /* ignore */
+      }
+      reject(err);
+    };
+    img.src = url;
+  });
 }
 
 export function getBackgroundColorHex(bgColor: BgColorType, customColor: string): string | null {

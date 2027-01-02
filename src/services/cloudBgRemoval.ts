@@ -7,16 +7,17 @@ import {
   smoothAndSharpenAlphaMask
 } from '../utils/maskProcessing';
 import {
+  WORKING_COPY_MAX_SIDE,
   computeConstrainedDimensions,
   formatDurationMs,
   getInferenceMaxSide,
-  getOutputMaxSide,
   releaseCanvas,
   scheduleIdleTask,
   shouldPreloadOnDeviceModel,
   shouldUseMobileBudget,
   yieldNextFrame
 } from '../utils/mobilePerf';
+import { sigmoidLogitsToMaskViaWorker } from '../utils/pixelWorkerClient';
 import { isQuotaOrRateLimitError } from '../utils/processingUi';
 
 declare const __ORT_VERSION__: string | undefined;
@@ -33,6 +34,10 @@ const BIREFNET_1024_SIZE = 1024;
 const BIREFNET_1024_MIN_STORAGE_BUFFERS = 8;
 const BIREFNET_1024_LOAD_TIMEOUT_MS = 90000;
 const BIREFNET_1024_INFERENCE_TIMEOUT_MS = 45000;
+const BIREFNET_512_LOAD_TIMEOUT_MS = 45000;
+const BIREFNET_512_INFERENCE_TIMEOUT_MS = 35000;
+const MEDIAPIPE_LOAD_TIMEOUT_MS = 20000;
+const MEDIAPIPE_INFERENCE_TIMEOUT_MS = 20000;
 
 export interface WebGpu1024ProbeResult {
   supported: boolean;
@@ -1077,23 +1082,13 @@ async function runLocalBiRefNet1024WebGpu(
     });
     await yieldNextFrame();
 
-    // Model card explicitly requires applying sigmoid to raw logits output
+    // Model card explicitly requires applying sigmoid to raw logits output (offloaded to Web Worker)
+    const maskRgba = await sigmoidLogitsToMaskViaWorker(raw, plane, { applySigmoid: true });
     maskCanvas.width = size;
     maskCanvas.height = size;
     const mCtx = maskCanvas.getContext('2d');
     if (!mCtx) throw new Error('Mask canvas unavailable for BiRefNet 1024.');
-    const maskImg = mCtx.createImageData(size, size);
-    for (let i = 0; i < plane; i++) {
-      const logit = Number(raw[i]);
-      const prob = logit >= 0 ? 1 / (1 + Math.exp(-logit)) : Math.exp(logit) / (1 + Math.exp(logit));
-      const b = Math.max(0, Math.min(255, Math.round(prob * 255)));
-      const p = i * 4;
-      maskImg.data[p] = b;
-      maskImg.data[p + 1] = b;
-      maskImg.data[p + 2] = b;
-      maskImg.data[p + 3] = 255;
-    }
-    mCtx.putImageData(maskImg, 0, 0);
+    mCtx.putImageData(new ImageData(new Uint8ClampedArray(maskRgba), size, size), 0, 0);
 
     const alpha = progressiveUpscaleMaskToAlpha(maskCanvas, width, height);
     releaseCanvas(maskCanvas);
@@ -1124,7 +1119,8 @@ async function runLocalBiRefNet512Fallback(
   origRgba: Uint8ClampedArray,
   width: number,
   height: number,
-  onStage?: (progress: StudioProgress) => void
+  onStage?: (progress: StudioProgress) => void,
+  signal?: AbortSignal
 ): Promise<{
   alpha: Uint8Array;
   deviceUsed: string;
@@ -1133,17 +1129,27 @@ async function runLocalBiRefNet512Fallback(
   inferenceMs: number;
   reusedCache: boolean;
 }> {
+  throwIfAborted(signal);
   await releaseCachedLocal1024Model();
   onStage?.({
     stage: 'extracting',
-    label: 'Cloud unavailable — loading BiRefNet 512 fallback...',
+    label: 'Stage 3/4: Loading BiRefNet 512 fallback...',
     detail: 'camclo/birefnet-lite-512 (local 512×512)'
   });
 
   await yieldNextFrame();
+  throwIfAborted(signal);
   const loadStart = performance.now();
-  const { model, transformers, deviceUsed, dtypeUsed, reusedCache } = await getOrLoadLocalSegmentationModel();
+  const { model, transformers, deviceUsed, dtypeUsed, reusedCache } = await raceWithAbort(
+    withTimeout(
+      getOrLoadLocalSegmentationModel(),
+      BIREFNET_512_LOAD_TIMEOUT_MS,
+      'BiRefNet 512 model load'
+    ),
+    signal
+  );
   const loadMs = Math.round(performance.now() - loadStart);
+  throwIfAborted(signal);
 
   const inferStart = performance.now();
   const size = 512;
@@ -1183,38 +1189,33 @@ async function runLocalBiRefNet512Fallback(
     }
 
     await yieldNextFrame();
+    throwIfAborted(signal);
+    onStage?.({
+      stage: 'extracting',
+      label: 'Stage 3/4: Running BiRefNet 512...',
+      detail: `Tracing cutout on ${deviceUsed.toUpperCase()}`
+    });
     const inputTensor = new transformers.Tensor('float32', inputData, [1, 3, size, size]);
     tensor = inputTensor as unknown as { dispose?: () => void };
-    const outputs = await model({ input_image: inputTensor });
+    const outputs = await raceWithAbort(
+      withTimeout(
+        model({ input_image: inputTensor }),
+        BIREFNET_512_INFERENCE_TIMEOUT_MS,
+        'BiRefNet 512 inference'
+      ),
+      signal
+    );
+    throwIfAborted(signal);
 
     const raw = outputs[Object.keys(outputs)[0]]?.data;
     if (!raw || raw.length < plane) throw new Error('BiRefNet 512 fallback returned empty output.');
 
-    let needsSig = false;
-    for (let i = 0; i < plane; i++) {
-      const v = Number(raw[i]);
-      if (v < -0.01 || v > 1.01) {
-        needsSig = true;
-        break;
-      }
-    }
-
+    const maskRgba = await sigmoidLogitsToMaskViaWorker(raw, plane, { detectSigmoid: true });
     maskCanvas.width = size;
     maskCanvas.height = size;
     const mCtx = maskCanvas.getContext('2d');
     if (!mCtx) throw new Error('Mask canvas unavailable.');
-    const maskImg = mCtx.createImageData(size, size);
-    for (let i = 0; i < plane; i++) {
-      const v = Number(raw[i]);
-      const prob = needsSig ? 1 / (1 + Math.exp(-v)) : Math.max(0, Math.min(1, v));
-      const b = Math.round(prob * 255);
-      const p = i * 4;
-      maskImg.data[p] = b;
-      maskImg.data[p + 1] = b;
-      maskImg.data[p + 2] = b;
-      maskImg.data[p + 3] = 255;
-    }
-    mCtx.putImageData(maskImg, 0, 0);
+    mCtx.putImageData(new ImageData(new Uint8ClampedArray(maskRgba), size, size), 0, 0);
 
     const alpha = progressiveUpscaleMaskToAlpha(maskCanvas, width, height);
     releaseCanvas(maskCanvas);
@@ -1242,16 +1243,27 @@ async function runMediaPipeSelfieFallback(
   origRgba: Uint8ClampedArray,
   width: number,
   height: number,
-  onStage?: (progress: StudioProgress) => void
+  onStage?: (progress: StudioProgress) => void,
+  signal?: AbortSignal
 ): Promise<{ alpha: Uint8Array; modelWidth: number; modelHeight: number }> {
+  throwIfAborted(signal);
   onStage?.({
     stage: 'extracting',
-    label: 'Running on-device portrait segmentation...',
-    detail: 'MediaPipe Selfie Segmentation (Chrome backup)'
+    label: 'Stage 4/4: Loading MediaPipe backup...',
+    detail: 'MediaPipe Selfie Segmentation (on-device)'
   });
 
   await yieldNextFrame();
-  const segmenter = await getOrLoadMediaPipeSegmenter();
+  throwIfAborted(signal);
+  const segmenter = await raceWithAbort(
+    withTimeout(
+      getOrLoadMediaPipeSegmenter(),
+      MEDIAPIPE_LOAD_TIMEOUT_MS,
+      'MediaPipe Selfie Segmenter load'
+    ),
+    signal
+  );
+  throwIfAborted(signal);
   const srcCanvas = document.createElement('canvas');
   const maskCanvas = document.createElement('canvas');
   let segResult: ReturnType<MediaPipeSegmenterLike['segment']> | null = null;
@@ -1264,7 +1276,21 @@ async function runMediaPipeSelfieFallback(
     sCtx.putImageData(new ImageData(new Uint8ClampedArray(origRgba), width, height), 0, 0);
 
     await yieldNextFrame();
-    segResult = segmenter.segment(srcCanvas);
+    throwIfAborted(signal);
+    onStage?.({
+      stage: 'extracting',
+      label: 'Stage 4/4: Running MediaPipe Selfie...',
+      detail: 'Creating backup portrait cutout'
+    });
+    segResult = await raceWithAbort(
+      withTimeout(
+        Promise.resolve().then(() => segmenter.segment(srcCanvas)),
+        MEDIAPIPE_INFERENCE_TIMEOUT_MS,
+        'MediaPipe Selfie Segmenter inference'
+      ),
+      signal
+    );
+    throwIfAborted(signal);
     const masks = segResult?.confidenceMasks;
     if (!masks || masks.length === 0) {
       throw new Error('MediaPipe Selfie Segmenter returned no confidence mask.');
@@ -1368,9 +1394,10 @@ export async function runMattingHR(
   await yieldNextFrame();
   throwIfAborted(signal);
 
-  // Cap output resolution at 1600px max side on mobile while keeping full resolution on desktop.
+  // Use a 1600px max-side working copy for on-screen preview & editing on all devices.
+  // Full-resolution exports always composite onto the untouched original image.
   const prepStart = performance.now();
-  const outputDims = computeConstrainedDimensions(origW, origH, getOutputMaxSide());
+  const outputDims = computeConstrainedDimensions(origW, origH, WORKING_COPY_MAX_SIDE);
   const width = outputDims.width;
   const height = outputDims.height;
 
@@ -1400,6 +1427,11 @@ export async function runMattingHR(
   } else {
     const cloudStageStart = performance.now();
     try {
+      onStage?.({
+        stage: 'extracting',
+        label: 'Stage 1/4: Cloud HD cutout...',
+        detail: 'Connecting to Matting-HR'
+      });
       const cloudCall = callBiRefNetSpace(
         uploadBlob,
         MATTING_HR_WEIGHTS,
@@ -1407,12 +1439,10 @@ export async function runMattingHR(
         onStage,
         CLOUD_PREDICT_TIMEOUT_MS
       );
-      const cloudRes = IS_PROD
-        ? await raceWithAbort(
-            withTimeout(cloudCall, CLOUD_PREDICT_TIMEOUT_MS, 'Cloud Space metadata/inference'),
-            signal
-          )
-        : await raceWithAbort(cloudCall, signal);
+      const cloudRes = await raceWithAbort(
+        withTimeout(cloudCall, CLOUD_PREDICT_TIMEOUT_MS, 'Cloud Space metadata/inference'),
+        signal
+      );
 
       throwIfAborted(signal);
       stageTimings.push({
@@ -1667,7 +1697,7 @@ export async function runMattingHR(
   throwIfAborted(signal);
   const attempt512Start = performance.now();
   try {
-    const fallback = await runLocalBiRefNet512Fallback(origRgba, width, height, onStage);
+    const fallback = await runLocalBiRefNet512Fallback(origRgba, width, height, onStage, signal);
     throwIfAborted(signal);
     stageTimings.push({
       stage: 'BiRefNet 512 load',
@@ -1781,7 +1811,7 @@ export async function runMattingHR(
   throwIfAborted(signal);
   const mpStart = performance.now();
   try {
-    const mp = await runMediaPipeSelfieFallback(origRgba, width, height, onStage);
+    const mp = await runMediaPipeSelfieFallback(origRgba, width, height, onStage, signal);
     throwIfAborted(signal);
     stageTimings.push({
       stage: 'MediaPipe Selfie',

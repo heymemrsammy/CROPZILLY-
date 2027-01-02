@@ -46,9 +46,38 @@ import { UiErrorBoundary } from './components/UiErrorBoundary';
 import { computeDesktopStudioLayout } from './utils/waitingUi';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const HelpCentreSection = React.lazy(() => import('./components/HelpCentreSection'));
+const HelpCentreSection = lazyWithRetry(() => import('./components/HelpCentreSection'), 'HelpCentreSection');
 const HomeExploreSection = React.lazy(() => import('./components/HomeExploreSection'));
 const StudioGuidesSection = React.lazy(() => import('./components/StudioGuidesSection'));
+
+function LazyBelowFold({ children, rootMargin = '320px' }: { children: React.ReactNode; rootMargin?: string }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (visible) return;
+    const el = hostRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visible, rootMargin]);
+  return (
+    <div ref={hostRef} style={!visible ? { minHeight: '120px' } : undefined}>
+      {visible ? children : null}
+    </div>
+  );
+}
 import { CountryGuideSection } from './components/CountryGuideSection';
 import { Footer } from './components/Footer';
 import { InfoPage, type InfoPageType } from './components/Modals';
@@ -130,7 +159,7 @@ import {
   getStudentCountryConfig
 } from './utils/studentHubConfigs';
 
-const StudentHubPage = React.lazy(() => import('./components/StudentHubPage'));
+const StudentHubPage = lazyWithRetry(() => import('./components/StudentHubPage'), 'StudentHubPage');
 const SharedStudentDashboard = React.lazy(
   () => import('./components/student-hub/SharedStudentDashboard')
 );
@@ -182,11 +211,14 @@ import {
   runMattingHR
 } from './services/cloudBgRemoval';
 import {
+  WORKING_COPY_MAX_SIDE,
+  computeConstrainedDimensions,
   releaseCanvas,
   resolveSourceDimensionsForOutput,
   shouldUseMobileBudget,
   yieldNextFrame
 } from './utils/mobilePerf';
+import { extractWorkingCopyPixels } from './utils/pixelWorkerClient';
 import {
   runHdUpscale,
   type HdUpscaleProgress,
@@ -595,6 +627,7 @@ export function App() {
   const [estimatedFileInfo, setEstimatedFileInfo] = useState<{ sizeBytes: number; width: number; height: number; downscaled: boolean } | null>(null);
   const [refinedCutoutCanvas, setRefinedCutoutCanvas] = useState<HTMLCanvasElement | null>(null);
   const refinedAlphaRef = useRef<Uint8Array | null>(null);
+  const uploadSeqRef = useRef(0);
   const [rawAiCutoutCanvas, setRawAiCutoutCanvas] = useState<HTMLCanvasElement | null>(null);
 
   // High Resolution Converter (UpscalerJS — lazy loaded only when user clicks Convert)
@@ -1327,19 +1360,26 @@ export function App() {
         ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), cutoutData.width, cutoutData.height), 0, 0);
         setRefinedCutoutCanvas(canvas);
       }
-    }, 25);
+    }, 140);
     return () => window.clearTimeout(timer);
   }, [cutoutData, activeBaseAlpha, maskView, hairSettings, bodySettings, deltaVersion]);
 
+  // Capped working-copy canvas (<= 1600px) for fast on-screen previews without freezing upload;
+  // full-resolution exports always draw directly from the untouched originalImage.
   const originalExportCanvas = useMemo<HTMLCanvasElement | null>(() => {
     if (!originalImage) return null;
-    const w = originalImage.naturalWidth || originalImage.width;
-    const h = originalImage.naturalHeight || originalImage.height;
+    const natW = originalImage.naturalWidth || originalImage.width;
+    const natH = originalImage.naturalHeight || originalImage.height;
+    const dims = computeConstrainedDimensions(natW, natH, WORKING_COPY_MAX_SIDE);
     const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
+    c.width = dims.width;
+    c.height = dims.height;
     const ctx = c.getContext('2d');
-    if (ctx) ctx.drawImage(originalImage, 0, 0, w, h);
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(originalImage, 0, 0, dims.width, dims.height);
+    }
     return c;
   }, [originalImage]);
 
@@ -1704,30 +1744,31 @@ export function App() {
       } finally {
         releaseCanvas(composed);
       }
-    }, 240);
+    }, 450);
     return () => window.clearTimeout(timer);
   }, [activeExportSourceCanvas, bgColor, customColor, crop, outputDims, downloadPreset, customTargetKb, composeExtras]);
 
   const handleImageLoaded = (imgEl: HTMLImageElement, file: File | Blob) => {
+    const seq = ++uploadSeqRef.current;
     navigateInfoPage(null);
     setOriginalFile(file);
     setOriginalImage(imgEl);
+    setOriginalPixels(null);
     setActiveStep('background');
     setMobileSheetOpen(false);
-    try {
-      const w = imgEl.naturalWidth || imgEl.width;
-      const h = imgEl.naturalHeight || imgEl.height;
-      const c = document.createElement('canvas');
-      c.width = w;
-      c.height = h;
-      const ctx = c.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(imgEl, 0, 0, w, h);
-        setOriginalPixels({ data: ctx.getImageData(0, 0, w, h).data, width: w, height: h });
-      }
-    } catch {
-      setOriginalPixels(null);
-    }
+    // Extract <= 1600px working copy off the main thread (Web Worker + OffscreenCanvas)
+    // so the photo shows immediately without blocking on a full-resolution getImageData.
+    void extractWorkingCopyPixels(imgEl, file, WORKING_COPY_MAX_SIDE)
+      .then((pixels) => {
+        if (uploadSeqRef.current === seq) {
+          setOriginalPixels(pixels);
+        }
+      })
+      .catch(() => {
+        if (uploadSeqRef.current === seq) {
+          setOriginalPixels(null);
+        }
+      });
 
     setCutoutData(null);
     setRefinedCutoutCanvas(null);
@@ -2269,6 +2310,20 @@ export function App() {
 
   const getFullResExportSourceCanvas = (): { canvas: HTMLCanvasElement; isTemporary: boolean } | null => {
     if (!editingEnabled) {
+      if (originalImage) {
+        const fullW = Math.max(1, originalImage.naturalWidth || originalImage.width);
+        const fullH = Math.max(1, originalImage.naturalHeight || originalImage.height);
+        const fullCanvas = document.createElement('canvas');
+        fullCanvas.width = fullW;
+        fullCanvas.height = fullH;
+        const fCtx = fullCanvas.getContext('2d');
+        if (fCtx) {
+          fCtx.imageSmoothingEnabled = true;
+          fCtx.imageSmoothingQuality = 'high';
+          fCtx.drawImage(originalImage, 0, 0, fullW, fullH);
+          return { canvas: fullCanvas, isTemporary: true };
+        }
+      }
       return originalExportCanvas ? { canvas: originalExportCanvas, isTemporary: false } : null;
     }
     if (originalImage && cutoutData && refinedAlphaRef.current) {
@@ -2866,6 +2921,7 @@ export function App() {
     <div
       id="top"
       ref={studioShellRef}
+      data-processing={isProcessing || isRunningMaxQuality ? 'true' : 'false'}
       className="flex flex-col min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"
     >
       <input ref={hiddenFileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/jpg" onChange={handleTopUploadFile} className="hidden" />
@@ -3640,15 +3696,17 @@ export function App() {
               />
             ) : (
               <>
-                <UiErrorBoundary label="help-centre">
-                  <React.Suspense fallback={null}>
-                    <HelpCentreSection
-                      onRequestUpload={() => hiddenFileInputRef.current?.click()}
-                      onOpenPrintStudio={handleOpenPrintSheet}
-                      onNavigatePath={navigateRoute}
-                    />
-                  </React.Suspense>
-                </UiErrorBoundary>
+                <LazyBelowFold>
+                  <UiErrorBoundary label="help-centre">
+                    <React.Suspense fallback={null}>
+                      <HelpCentreSection
+                        onRequestUpload={() => hiddenFileInputRef.current?.click()}
+                        onOpenPrintStudio={handleOpenPrintSheet}
+                        onNavigatePath={navigateRoute}
+                      />
+                    </React.Suspense>
+                  </UiErrorBoundary>
+                </LazyBelowFold>
                 <UiErrorBoundary label="home-explore">
                   <React.Suspense fallback={null}>
                     <HomeExploreSection

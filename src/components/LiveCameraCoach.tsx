@@ -10,7 +10,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import type { CountryGuideLines } from '../utils/countryPages';
-import { detectFacesInVideo } from '../services/faceLandmarker';
+import { detectFacesInVideo, preloadVideoFaceLandmarker } from '../services/faceLandmarker';
 import {
   analyzeFaceLightingAndBackground,
   DEFAULT_GUIDE_LINES,
@@ -18,6 +18,9 @@ import {
   type CameraCoachResult,
   type DetectedFaceData
 } from '../utils/faceAnalysis';
+
+const FACE_CHECK_INTERVAL_MS = 260; // Max ~3.8 checks/sec (strictly <= 4/sec)
+const COACH_LOAD_DEADLINE_MS = 10000;
 
 export interface LiveCameraCoachProps {
   onCapture: (blob: Blob) => void;
@@ -39,6 +42,7 @@ export const LiveCameraCoach: React.FC<LiveCameraCoachProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
   const pollRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const lastVideoTimeRef = useRef<number>(-1);
   const busyRef = useRef(false);
 
@@ -49,7 +53,7 @@ export const LiveCameraCoach: React.FC<LiveCameraCoachProps> = ({
   const [modelStatus, setModelStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [countdown, setCountdown] = useState<number | null>(null);
   const [coach, setCoach] = useState<CameraCoachResult>({
-    primaryTip: { id: 'no_face', message: 'Starting camera coach…', tone: 'warn' },
+    primaryTip: { id: 'no_face', message: 'Coach loading...', tone: 'warn' },
     secondaryTips: [],
     readyToCapture: false
   });
@@ -92,21 +96,26 @@ export const LiveCameraCoach: React.FC<LiveCameraCoachProps> = ({
           },
           audio: false
         });
+        if (!mountedRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+          void videoRef.current.play().catch(() => {});
         }
         setStreamReady(true);
 
-        // Detect whether device has more than one video input for switching
-        try {
-          const devices = await navigator.mediaDevices.enumerateDevices();
-          const videoInputs = devices.filter((d) => d.kind === 'videoinput');
-          setHasMultipleCameras(videoInputs.length > 1);
-        } catch {
-          setHasMultipleCameras(false);
-        }
+        // Detect multiple cameras asynchronously without blocking preview display
+        void navigator.mediaDevices.enumerateDevices()
+          .then((devices) => {
+            if (!mountedRef.current) return;
+            setHasMultipleCameras(devices.filter((d) => d.kind === 'videoinput').length > 1);
+          })
+          .catch(() => {
+            if (mountedRef.current) setHasMultipleCameras(false);
+          });
       } catch (err) {
         const name = err instanceof Error ? err.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -125,12 +134,36 @@ export const LiveCameraCoach: React.FC<LiveCameraCoachProps> = ({
 
   // Ask for camera permission ONLY when LiveCameraCoach mounts
   useEffect(() => {
+    mountedRef.current = true;
     void startCamera(facingMode);
-    return () => stopStream();
+    return () => {
+      mountedRef.current = false;
+      stopStream();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [facingMode]);
 
-  // Poll video frames at ~6 fps for face pose & lighting tips (on-device only)
+  // Load face coach model in the background AFTER video is live (strict 10s deadline)
+  useEffect(() => {
+    if (!streamReady || modelStatus !== 'loading') return;
+    let cancelled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (!cancelled) setModelStatus('unavailable');
+    }, COACH_LOAD_DEADLINE_MS);
+
+    void preloadVideoFaceLandmarker().then((ok) => {
+      window.clearTimeout(timeoutId);
+      if (cancelled) return;
+      setModelStatus(ok ? 'ready' : 'unavailable');
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [streamReady, modelStatus]);
+
+  // Poll video frames at max 4 checks/sec for face pose & lighting tips (on-device only)
   useEffect(() => {
     if (!streamReady) return;
 
@@ -171,31 +204,36 @@ export const LiveCameraCoach: React.FC<LiveCameraCoachProps> = ({
         let faces: DetectedFaceData[] = [];
         let ready = false;
 
-        if (modelStatus !== 'unavailable') {
+        if (modelStatus === 'ready') {
           const res = await detectFacesInVideo(video, performance.now());
           if (res.status === 'ok') {
             faces = res.faces;
             ready = true;
-            if (modelStatus !== 'ready') setModelStatus('ready');
           } else {
             setModelStatus('unavailable');
           }
         }
 
-        setCoach(
-          evaluateCameraCoachTips({
-            faces,
-            brightness,
-            sideShadowDiff,
-            frameWidth: video.videoWidth,
-            frameHeight: video.videoHeight,
-            modelReady: ready
-          })
-        );
+        const nextCoach = evaluateCameraCoachTips({
+          faces,
+          brightness,
+          sideShadowDiff,
+          frameWidth: video.videoWidth,
+          frameHeight: video.videoHeight,
+          modelReady: ready
+        });
+        if (modelStatus === 'loading') {
+          setCoach({
+            ...nextCoach,
+            primaryTip: { id: 'no_face', message: 'Coach loading...', tone: 'warn' }
+          });
+        } else {
+          setCoach(nextCoach);
+        }
       } finally {
         busyRef.current = false;
       }
-    }, 170);
+    }, FACE_CHECK_INTERVAL_MS);
 
     return () => {
       if (pollRef.current !== null) {

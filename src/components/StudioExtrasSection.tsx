@@ -291,6 +291,26 @@ export function StudioExtrasSection({
   onShowMeTip
 }: StudioExtrasSectionProps) {
   const reduced = useReducedMotion();
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [isOffscreen, setIsOffscreen] = useState(true);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsOffscreen(false);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          setIsOffscreen(!entry.isIntersecting);
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   // --- Tool 1: Paste Your Form Rules ---
   const [rulesInput, setRulesInput] = useState('');
@@ -389,10 +409,13 @@ export function StudioExtrasSection({
 
   return (
     <section
+      ref={sectionRef}
       id="studio-extras"
       data-testid="studio-extras-section"
       aria-label="Form rules parser and real size screen preview"
-      className="relative overflow-hidden border-t border-slate-200/80 dark:border-slate-800/80 bg-gradient-to-b from-slate-50 via-indigo-50/40 to-sky-50/35 dark:from-slate-950 dark:via-slate-900/95 dark:to-slate-950 py-10 sm:py-14 px-4 sm:px-6 lg:px-8"
+      className={`relative overflow-hidden border-t border-slate-200/80 dark:border-slate-800/80 bg-gradient-to-b from-slate-50 via-indigo-50/40 to-sky-50/35 dark:from-slate-950 dark:via-slate-900/95 dark:to-slate-950 py-10 sm:py-14 px-4 sm:px-6 lg:px-8 ${
+        isOffscreen ? 'cz-offscreen' : ''
+      }`}
     >
       {/* Ambient aurora glow layers (transform + opacity only) */}
       <div

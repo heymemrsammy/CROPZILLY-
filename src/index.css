@@ -2153,5 +2153,40 @@ input[type="range"].studio-slider::-moz-range-thumb {
   }
 }
 
+/* Pause decorative animations off-screen or while background removal is running */
+.cz-offscreen .cz-extras-aurora-a,
+.cz-offscreen .cz-extras-aurora-b,
+.cz-offscreen .cz-extras-grad-border::before,
+.cz-offscreen .cz-extras-icon-anim,
+[data-processing="true"] .cz-extras-aurora-a,
+[data-processing="true"] .cz-extras-aurora-b,
+[data-processing="true"] .cz-extras-grad-border::before,
+[data-processing="true"] .cz-extras-icon-anim,
+[data-processing="true"] .cz-orb-float,
+[data-processing="true"] .cz-orb-float-slow,
+[data-processing="true"] .cz-hero-halo {
+  animation-play-state: paused !important;
+}
 
+/* Remove blur-heavy effects on mobile (<768px) to prevent GPU/software raster stalls */
+@media (max-width: 767px) {
+  .cz-extras-glass {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(255, 255, 255, 0.96);
+  }
 
+  .dark .cz-extras-glass {
+    background: rgba(15, 23, 42, 0.95);
+  }
+
+  .cz-extras-aurora-a,
+  .cz-extras-aurora-b,
+  .cz-hero-halo,
+  .cz-orb-float,
+  .cz-orb-float-slow {
+    filter: none !important;
+    opacity: 0.22 !important;
+    animation: none !important;
+  }
+}

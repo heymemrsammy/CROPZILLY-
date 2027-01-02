@@ -13,6 +13,7 @@ export interface ConstrainedDimensions {
 export const DESKTOP_INFERENCE_MAX_SIDE = 1200;
 export const MOBILE_INFERENCE_MAX_SIDE = 1024;
 export const MOBILE_OUTPUT_MAX_SIDE = 1600;
+export const WORKING_COPY_MAX_SIDE = 1600;
 export const MOBILE_BREAKPOINT_PX = 768;
 
 /**
